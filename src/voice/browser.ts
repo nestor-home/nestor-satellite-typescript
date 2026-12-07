@@ -205,6 +205,7 @@ class BrowserVoice implements Voice, AudioBridge {
     if (microphone === undefined) throw new Error("the microphone gave no audio track");
     let source: AudioNodeLike | null = null;
     let graph: GateGraph | null = null;
+    let stopped = () => {};
     try {
       graph = await this.acquire();
       const { context, node } = graph;
@@ -216,11 +217,14 @@ class BrowserVoice implements Voice, AudioBridge {
       source = context.createMediaStreamSource(stream);
       source.connect(node, 0, 0);
       await new Promise<void>((resolve, reject) => {
-        signal.addEventListener("abort", () => resolve(), { once: true });
+        stopped = () => resolve();
+        signal.addEventListener("abort", stopped, { once: true });
         microphone.onended = () => reject(new Error("the microphone stopped"));
         if (signal.aborted) resolve();
       });
     } finally {
+      signal.removeEventListener("abort", stopped); // the signal outlives this microphone
+      microphone.onended = null;
       source?.disconnect();
       microphone.stop();
       if (graph !== null) {

@@ -50,7 +50,16 @@ describe("in Node", () => {
     const microphone = new SilenceSource();
     const webrtc = nodeVoice({ wrtc, source: microphone });
     const listening = new AbortController();
-    const heard = webrtc.listen({ pass: (pcm) => pcm.map(() => 7), played() {} }, listening.signal);
+    let passed = 0;
+    const gate = {
+      pass: (pcm: Int16Array) => {
+        passed += 1;
+        return pcm.map(() => 7);
+      },
+      played() {},
+    };
+    const heard = webrtc.listen(gate, listening.signal);
+    await until(() => passed > 0); // the microphone is heard
     const started = performance.now();
     await webrtc.open({ capture: true, playback: false });
     await until(() => frames.length >= 20);
@@ -126,6 +135,28 @@ describe("in Node", () => {
     listening.abort();
     await heard;
     expect([started, closed]).toEqual([1, 1]);
+  });
+
+  it("sends silence in real time while the microphone is not heard, then what the gate passes", async () => {
+    const { wrtc, frames } = scripted();
+    let fail: (error: Error) => void = () => {};
+    const dead: AudioSource = {
+      sampleRate: 48_000,
+      read: () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    };
+    const voice = nodeVoice({ wrtc, source: dead });
+    const listening = new AbortController();
+    const heard = voice.listen({ pass: (pcm) => pcm, played() {} }, listening.signal);
+    heard.catch(() => {});
+    await voice.open({ capture: true, playback: false });
+    fail(new Error("the recorder exited")); // the microphone stops while the connection sends
+    await expect(heard).rejects.toThrow("the recorder exited");
+    await until(() => frames.length >= 5);
+    await voice.close();
+    expect(frames.every((f) => f.samples.every((sample) => sample === 0))).toBe(true);
   });
 
   it("says which package to install when the WebRTC library is missing", async () => {
