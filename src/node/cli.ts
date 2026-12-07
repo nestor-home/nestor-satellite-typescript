@@ -19,7 +19,6 @@ import { hostname } from "node:os";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import type { Voice } from "../audio.js";
-import { Messages } from "../i18n.js";
 import type { Logger } from "../log.js";
 import { Manifest, ProtocolError } from "../protocol.js";
 import { CapabilityNotAllowed, Satellite } from "../satellite.js";
@@ -158,9 +157,8 @@ export class UsageError extends Error {}
 
 /** The satellite; with `--text`, `show` prints the assistant's words. */
 export function build(args: Arguments, logger: Logger, show: (text: string) => void = console.log): Satellite {
-  const messages = new Messages(args.locale);
   const manifest = new Manifest({ id: args.id, model: args.model, room: args.room, brand: args.brand });
-  return new Satellite({
+  const satellite: Satellite = new Satellite({
     core: args.core,
     manifest,
     tokens: new FileTokenStore(args.tokenFile),
@@ -172,8 +170,9 @@ export function build(args: Arguments, logger: Logger, show: (text: string) => v
     pairing: { enrollment: args.enrollment },
     locale: args.locale,
     logger,
-    body: { waking: (state) => logger.warn(messages.format("waking", { state })) },
+    body: { waking: (state) => logger.warn(satellite.messages.format("waking", { state })) },
   });
+  return satellite;
 }
 
 /** The microphone and speaker: commands that record and play raw PCM, or silence. */
@@ -192,11 +191,10 @@ function terminal(satellite: Satellite, logger: Logger, signal: AbortSignal, typ
   signal.addEventListener("abort", () => lines.close(), { once: true });
   lines.on("line", (line) => {
     const text = line.trim();
-    if (talking && !(typing && text !== "")) {
-      if (!satellite.cancel()) satellite.wake(); // refused: the satellite says why
+    if (!typing || text === "") {
+      if (talking && !satellite.cancel()) satellite.wake(); // refused: the satellite says why
       return;
     }
-    if (text === "") return;
     try {
       if (!satellite.sendText(text)) logger.warn(satellite.messages.format("text-not-sent"));
     } catch (error) {

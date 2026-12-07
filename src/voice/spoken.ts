@@ -13,9 +13,9 @@
  * `AudioSink`, `browserVoice` plays them with Web Audio.
  */
 
+import type { RecordedSentence, RecordedVoice } from "../audio.js";
 import { Messages } from "../i18n.js";
 import { describe, type Logger, quietLogger } from "../log.js";
-import type { RecordedSentence, RecordedVoice } from "../pairing.js";
 
 /** Where the SDK plays what it says itself: the device's speaker, and the bundled clips. */
 export interface Speaker {

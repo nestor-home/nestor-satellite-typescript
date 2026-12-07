@@ -281,12 +281,28 @@ describe("in a browser", () => {
     await first.stop();
     expect(microphone.stopped).toBe(true);
     expect((GateContext.last as GateContext).closed).toBe(true);
-    await expect(voice.open({ capture: true, playback: false })).rejects.toThrow(/not open yet/);
     browser();
     const second = await listening(voice);
     microphone.onended?.();
     await expect(second.heard).rejects.toThrow(/microphone stopped/);
     expect(microphone.stopped).toBe(true);
+  });
+
+  it("sends silence from a connection opened before the microphone is heard, then the microphone", async () => {
+    browser();
+    const voice = browserVoice();
+    await voice.open({ capture: true, playback: true }); // a person has not allowed the microphone yet
+    await voice.createPeer(events());
+    const context = GateContext.last as GateContext;
+    expect((Connection.last as Connection).tracks).toEqual([context.gated]);
+    expect(context.inputs).toEqual([]); // nothing of the room feeds it
+    const { stop } = await listening(voice);
+    expect(GateContext.last).toBe(context); // the same track, now fed by the microphone through the gate
+    expect(context.inputs).toMatchObject([{ input: 0, connected: true }]);
+    await stop();
+    expect(context.closed).toBe(false); // the connection still sends it
+    await voice.close();
+    expect(context.closed).toBe(true);
   });
 
   it("fails clearly when the microphone cannot open", async () => {

@@ -17,7 +17,6 @@
 
 import type { Messages } from "./i18n.js";
 import type { Logger } from "./log.js";
-import type { RecordedVoice } from "./pairing.js";
 
 export interface SessionDescription {
   readonly sdp: string;
@@ -109,4 +108,18 @@ export class VoiceHold {
     this.ended = true;
     await this.hold();
   }
+}
+
+/** The sentences the bundled voice says whole, each from one recorded clip. */
+export type RecordedSentence = "core-unreachable-speech";
+
+/** What says something aloud by itself, from recorded clips (`BundledVoice`): the next one cuts the one being said. */
+export interface RecordedVoice {
+  /** Say a device code. */
+  sayCode(code: string): void;
+  /** Say one of the recorded sentences. */
+  say(sentence: RecordedSentence): void;
+  /** Whether something is being said. */
+  readonly speaking: boolean;
+  stop(): void;
 }

@@ -9,10 +9,9 @@
  * gesture: start the satellite from a click.
  */
 
-import type { Gate, MediaNeeds, Peer, PeerEvents, Voice } from "../audio.js";
+import type { Gate, MediaNeeds, Peer, PeerEvents, RecordedVoice, Voice } from "../audio.js";
 import type { Messages } from "../i18n.js";
 import { describe, type Logger, quietLogger } from "../log.js";
-import type { RecordedVoice } from "../pairing.js";
 import { VOICED_PEAK } from "../wake.js";
 import { BundledVoice, type Speaker } from "./spoken.js";
 import { type AudioBridge, W3cPeer, type W3cPeerConnectionConstructor, type W3cTrack } from "./w3c.js";
@@ -117,7 +116,7 @@ class NestorGate extends AudioWorkletProcessor {
       for (let i = 0; i < heard.length; i++) {
         this.frame[this.at++] = Math.max(-32768, Math.min(32767, Math.round(heard[i] * 32768)));
         if (this.at === this.frame.length) {
-          this.port.postMessage(this.frame);
+          this.port.postMessage(this.frame, [this.frame.buffer]);
           this.frame = new Int16Array(this.frame.length);
           this.at = 0;
         }
@@ -157,13 +156,11 @@ export function browserVoice(options: BrowserVoiceOptions = {}): Voice {
   return new BrowserVoice(options);
 }
 
-/** The microphone as the gate hears it, while the satellite runs. */
-interface Heard {
+/** The gate's Web Audio graph: the worklet, and the track it plays into, which the audio connection sends. */
+interface GateGraph {
   readonly context: GateContextLike;
   readonly node: GateNodeLike;
-  /** What the gate passes: the track the audio connection sends. */
   readonly track: W3cTrack;
-  readonly gate: Gate;
 }
 
 class BrowserVoice implements Voice, AudioBridge {
@@ -173,8 +170,10 @@ class BrowserVoice implements Voice, AudioBridge {
   private readonly logger: Logger;
   /** The browser's `RTCPeerConnection`, found by `open`. */
   private connection: W3cPeerConnectionConstructor | null = null;
-  private heard: Heard | null = null;
-  private sending = false;
+  /** Built for the first that needs it (the microphone, or a connection that sends): silence until heard. */
+  private graph: Promise<GateGraph> | null = null;
+  private listening = false;
+  private sending: GateGraph | null = null;
   private element: AudioElementLike | null = null;
   private playing = false;
 
@@ -192,61 +191,41 @@ class BrowserVoice implements Voice, AudioBridge {
   }
 
   async listen(gate: Gate, signal: AbortSignal): Promise<void> {
-    const media = globals();
-    const devices = media.navigator?.mediaDevices;
+    const devices = globals().navigator?.mediaDevices;
     if (devices === undefined || this.options.microphone === false) {
       throw new Error("this page cannot open a microphone (it needs https or localhost)");
     }
-    const { AudioContext: Context, AudioWorkletNode: Node } = media;
-    if (Context === undefined || Node === undefined) throw new Error("this browser has no Web Audio worklets");
-    let microphone: (W3cTrack & { onended?: (() => void) | null }) | undefined;
-    let stream: { getAudioTracks(): W3cTrack[] };
+    let stream: { getAudioTracks(): (W3cTrack & { onended?: (() => void) | null })[] };
     try {
       stream = await devices.getUserMedia({ audio: this.options.microphone ?? DEFAULT_MICROPHONE });
-      microphone = stream.getAudioTracks()[0];
     } catch (error) {
       throw new Error(`the microphone did not open: ${describe(error)}`);
     }
+    const microphone = stream.getAudioTracks()[0];
     if (microphone === undefined) throw new Error("the microphone gave no audio track");
-    const context = new Context();
-    let node: GateNodeLike | null = null;
+    this.listening = true;
+    let source: AudioNodeLike | null = null;
+    let graph: GateGraph | null = null;
     try {
-      const module = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
-      try {
-        await context.audioWorklet.addModule(module);
-      } finally {
-        URL.revokeObjectURL(module);
-      }
-      const frame = Math.round(context.sampleRate / 50); // 20 ms
-      const gateNode = new Node(context, GATE, {
-        numberOfInputs: 2,
-        numberOfOutputs: 1,
-        outputChannelCount: [1],
-        processorOptions: { frame, peak: VOICED_PEAK / 32768 },
-      });
-      node = gateNode;
-      context.createMediaStreamSource(stream).connect(gateNode, 0, 0);
-      const destination = context.createMediaStreamDestination();
-      gateNode.connect(destination);
-      const track = destination.stream.getAudioTracks()[0];
-      if (track === undefined) throw new Error("Web Audio gave no track to send");
-      gateNode.port.onmessage = ({ data }) => {
-        if (data instanceof Int16Array) gateNode.port.postMessage(gate.pass(data, context.sampleRate));
+      graph = await this.built();
+      const { context, node } = graph;
+      node.port.onmessage = ({ data }) => {
+        if (data instanceof Int16Array) node.port.postMessage(gate.pass(data, context.sampleRate));
         else if (this.playing) gate.played();
       };
-      await context.resume();
-      this.heard = { context, node: gateNode, track, gate };
-      const heard = microphone;
+      source = context.createMediaStreamSource(stream);
+      source.connect(node, 0, 0);
       await new Promise<void>((resolve, reject) => {
         signal.addEventListener("abort", () => resolve(), { once: true });
-        heard.onended = () => reject(new Error("the microphone stopped"));
+        microphone.onended = () => reject(new Error("the microphone stopped"));
         if (signal.aborted) resolve();
       });
     } finally {
-      this.heard = null;
-      if (node !== null) node.port.onmessage = null;
+      this.listening = false;
+      source?.disconnect();
+      if (graph !== null) graph.node.port.onmessage = null;
       microphone.stop();
-      await context.close().catch(() => {});
+      await this.release();
     }
   }
 
@@ -256,8 +235,8 @@ class BrowserVoice implements Voice, AudioBridge {
     this.connection = media.RTCPeerConnection;
     this.playing = needs.playback && this.playback;
     if (this.playing) this.element = this.options.element ?? (media.Audio ? new media.Audio() : null);
-    this.sending = needs.capture && this.capture;
-    if (this.sending && this.heard === null) throw new Error("the microphone is not open yet");
+    // What the gate passes: silence until the microphone is heard.
+    this.sending = needs.capture && this.capture ? await this.built() : null;
   }
 
   createPeer(events: PeerEvents): Peer {
@@ -266,13 +245,14 @@ class BrowserVoice implements Voice, AudioBridge {
   }
 
   async close(): Promise<void> {
-    this.sending = false;
+    this.sending = null;
     this.playing = false;
     if (this.element !== null) this.element.srcObject = null;
+    await this.release();
   }
 
   outgoing(): W3cTrack | null {
-    return this.sending ? (this.heard?.track ?? null) : null;
+    return this.sending?.track ?? null;
   }
 
   incoming(event: { track: W3cTrack; streams: readonly unknown[] }, onAudio: () => void): () => void {
@@ -286,13 +266,62 @@ class BrowserVoice implements Voice, AudioBridge {
       this.logger.warn(`the core's voice cannot play yet (start the satellite from a click): ${describe(error)}`);
     });
     // W5: the gate hears when the core's voice plays louder than silence.
-    const heard = this.heard;
-    const level = heard === null || stream === null ? null : heard.context.createMediaStreamSource(stream);
-    if (heard !== null) level?.connect(heard.node, 0, 1);
+    let level: AudioNodeLike | null = null;
+    const graph = this.sending;
+    if (graph !== null && stream !== null) {
+      level = graph.context.createMediaStreamSource(stream);
+      level.connect(graph.node, 0, 1);
+    }
     return () => {
       level?.disconnect();
       if (element.srcObject !== null) element.srcObject = null;
     };
+  }
+
+  /** The gate's graph, built once for whoever needs it first. */
+  private built(): Promise<GateGraph> {
+    this.graph ??= build().catch((error: unknown) => {
+      this.graph = null;
+      throw error;
+    });
+    return this.graph;
+  }
+
+  /** Close Web Audio once neither the microphone nor a connection needs it. */
+  private async release(): Promise<void> {
+    const graph = this.graph;
+    if (graph === null || this.listening || this.sending !== null) return;
+    this.graph = null;
+    await (await graph.catch(() => null))?.context.close().catch(() => {});
+  }
+}
+
+async function build(): Promise<GateGraph> {
+  const { AudioContext: Context, AudioWorkletNode: Node } = globals();
+  if (Context === undefined || Node === undefined) throw new Error("this browser has no Web Audio worklets");
+  const context = new Context();
+  try {
+    const module = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+    try {
+      await context.audioWorklet.addModule(module);
+    } finally {
+      URL.revokeObjectURL(module);
+    }
+    const node = new Node(context, GATE, {
+      numberOfInputs: 2,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+      processorOptions: { frame: Math.round(context.sampleRate / 50), peak: VOICED_PEAK / 32768 }, // 20 ms
+    });
+    const destination = context.createMediaStreamDestination();
+    node.connect(destination);
+    const track = destination.stream.getAudioTracks()[0];
+    if (track === undefined) throw new Error("Web Audio gave no track to send");
+    await context.resume();
+    return { context, node, track };
+  } catch (error) {
+    await context.close().catch(() => {});
+    throw error;
   }
 }
 

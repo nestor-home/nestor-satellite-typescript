@@ -94,9 +94,10 @@ describe("in Node", () => {
   it("hears the microphone while it listens, whatever the connections, and releases it after", async () => {
     let started = 0;
     let closed = 0;
+    const microphone = new SilenceSource();
     const source: AudioSource = {
-      sampleRate: 48_000,
-      read: () => new Promise((resolve) => setTimeout(() => resolve(new Int16Array(960)), 20)),
+      sampleRate: microphone.sampleRate,
+      read: () => microphone.read(),
       start: async () => void started++,
       close: async () => void closed++,
     };

@@ -38,7 +38,14 @@
  * the core opens on the link (`./media.ts`, rules M1 to M6).
  */
 
-import { type MediaNeeds, type Peer, type SessionDescription, type Voice, VoiceHold } from "./audio.js";
+import {
+  type MediaNeeds,
+  type Peer,
+  type RecordedVoice,
+  type SessionDescription,
+  type Voice,
+  VoiceHold,
+} from "./audio.js";
 import { type Body, callBody } from "./body.js";
 import { readEnrollment } from "./codes.js";
 import { Dispatcher, type TextDisplay } from "./dispatch.js";
@@ -47,13 +54,13 @@ import { LINK_CLOSE, linkUrl, OPEN, platformWebSocket, type WebSocketConstructor
 import { describe, type Logger, quietLogger } from "./log.js";
 import type { Camera, MediaIndicator, MediaSessions } from "./media.js";
 import {
+  Backoff,
   type EnrollOutcome,
   type Fetch,
   HttpError,
   Pairing,
   PairingError,
   type PairingOutputs,
-  type RecordedVoice,
   sleep,
 } from "./pairing.js";
 import {
@@ -213,7 +220,7 @@ const PROVIDED = [
 ] as const;
 
 /** What a driver gives a satellite, from which its capabilities follow. */
-export type Provided = Pick<SatelliteOptions, "text" | "voice" | "vad" | "updater" | "camera" | "onMedia">;
+export type Provided = Pick<SatelliteOptions, "text" | "voice" | "wakeWord" | "vad" | "updater" | "camera" | "onMedia">;
 
 /**
  * The manifest with the `text.*`, `audio.*`, `device.update`, `video.capture` and `media.indicator`
@@ -221,8 +228,14 @@ export type Provided = Pick<SatelliteOptions, "text" | "voice" | "vad" | "update
  */
 export function providedCapabilities(manifest: Manifest, given: Provided = {}): Manifest {
   const { text = {}, voice } = given;
-  if (given.vad !== undefined && voice?.capture !== true) {
-    throw new ProtocolError("a vad listens to the microphone: give a voice with one");
+  const listeners = [
+    ["a wake word", given.wakeWord],
+    ["a vad", given.vad],
+  ] as const;
+  for (const [name, listener] of listeners) {
+    if (listener !== undefined && voice?.capture !== true) {
+      throw new ProtocolError(`${name} listens to the microphone: give a voice with one`);
+    }
   }
   const has: Record<(typeof PROVIDED)[number][0], boolean> = {
     [TEXT_INPUT]: text.input === true,
@@ -297,9 +310,6 @@ export class Satellite {
     this.backoff = options.backoffMs ?? [500, 30_000];
     this.messages = new Messages(options.locale);
     const manifest = providedCapabilities(options.manifest, options);
-    if (options.wakeWord !== undefined && options.voice?.capture !== true) {
-      throw new ProtocolError("a wake word listens to the microphone: give a voice with one");
-    }
     this.updates = options.updater ? new SoftwareUpdates(options.updater, this.messages, this.logger) : null;
     this.recorded = options.voice?.playback ? options.voice.recorded?.(this.messages, this.logger) : undefined;
     this.gate = options.voice?.capture
@@ -382,11 +392,10 @@ export class Satellite {
   async run(signal?: AbortSignal): Promise<void> {
     if (this.running) throw new Error("this satellite is already running");
     this.running = true;
-    const [first, longest] = this.backoff;
     const hearing = new AbortController();
     const heard = this.gate === null ? Promise.resolve() : this.hear(this.gate, hearing.signal);
     try {
-      let delay = first;
+      const backoff = new Backoff(this.backoff);
       while (!signal?.aborted) {
         let welcomed = false;
         try {
@@ -408,12 +417,9 @@ export class Satellite {
           if (error instanceof PairingError || error instanceof LinkReplaced) throw error;
           this.logger.warn(this.messages.format("link-failed", { error: describe(error) }));
         }
-        delay = welcomed ? first : Math.min(delay * 2, longest);
-        try {
-          await sleep(delay, signal);
-        } catch {
-          break;
-        }
+        if (welcomed) backoff.reset();
+        else backoff.grow();
+        if (!(await backoff.wait(signal))) break;
       }
     } finally {
       this.running = false;
@@ -486,27 +492,21 @@ export class Satellite {
   /** The microphone, heard for the satellite's life, opened again with a growing delay when it fails. */
   private async hear(gate: WakeGate, stop: AbortSignal): Promise<void> {
     const voice = this.options.voice as Voice;
-    const [first, longest] = this.backoff;
-    let delay = first;
+    const backoff = new Backoff(this.backoff);
     while (!stop.aborted) {
       try {
         await voice.listen(gate, stop);
       } catch (error) {
-        if (gate.hearing) delay = first; // it heard: a later failure starts over from the shortest delay
+        if (gate.hearing) backoff.reset(); // it heard: a later failure starts over from the shortest delay
         if (!stop.aborted) {
-          this.logger.warn(
-            this.messages.format("microphone-failed", { error: describe(error), seconds: delay / 1000 }),
-          );
+          const seconds = backoff.ms / 1000;
+          this.logger.warn(this.messages.format("microphone-failed", { error: describe(error), seconds }));
         }
       } finally {
         gate.deaf();
       }
-      try {
-        await sleep(delay, stop);
-      } catch {
-        break;
-      }
-      delay = Math.min(delay * 2, longest);
+      if (!(await backoff.wait(stop))) break;
+      backoff.grow();
     }
   }
 
@@ -607,7 +607,7 @@ export class Satellite {
       this.options.text?.display,
       update,
       media,
-      gate === null ? undefined : (intent) => gate.handle(intent),
+      gate?.handle.bind(gate),
     );
     socket.onopen = () => {
       this.connections += 1;
@@ -719,8 +719,7 @@ export class Satellite {
     stop: AbortSignal,
     refused: () => void,
   ): Promise<void> {
-    const [first, longest] = this.backoff;
-    let delay = first;
+    const backoff = new Backoff(this.backoff);
     while (!stop.aborted) {
       let peer: Peer | null = null;
       let finish: (reason: string) => void = () => {};
@@ -738,7 +737,7 @@ export class Satellite {
         });
         await peer.accept(await this.offerAudio(await peer.offer(), token, stop));
         this.audioConnections += 1;
-        delay = first;
+        backoff.reset();
         this.logger.info("audio connected");
         if (needs.capture) this.gate?.connect(true);
         const reason = await over;
@@ -756,12 +755,8 @@ export class Satellite {
         await peer?.close();
         await voice.close().catch((error: unknown) => this.logger.debug(`closing the voice: ${describe(error)}`));
       }
-      try {
-        await sleep(delay, stop);
-      } catch {
-        break;
-      }
-      delay = Math.min(delay * 2, longest);
+      if (!(await backoff.wait(stop))) break;
+      backoff.grow();
     }
   }
 

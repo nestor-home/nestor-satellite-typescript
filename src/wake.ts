@@ -142,6 +142,10 @@ export class WakeGate implements Gate {
   private readonly now: () => number;
   /** The rate of the frames heard, once the first came. */
   private rate = 0;
+  /** `ONSET_MS` at that rate, in samples. */
+  private onset = 0;
+  /** What goes out instead of the room: never written to, shared by every frame of its length. */
+  private silence = new Int16Array(0);
   /** What was heard since a word may have ended (W1). */
   private readonly ring = new Frames(0);
   /** Awake, heard and not yet sent. */
@@ -174,21 +178,24 @@ export class WakeGate implements Gate {
     if (this.calling) return pcm; // the call has the microphone: nothing is listened to for waking
     const speech = this.vad === undefined ? null : this.vad.speech(pcm, sampleRate);
     const heard: Heard = { pcm, speech };
-    const onset = this.samples(ONSET_MS);
     if (this.state === "awake") {
-      this.pending.keep(heard, onset);
+      this.pending.keep(heard, this.onset);
       // Behind real time: silence is skipped, down to what the voice activity has not told yet (W3).
-      while (this.pending.items.length > 1 && this.pending.samples > onset && this.pending.items[0]?.speech === false) {
+      while (
+        this.pending.items.length > 1 &&
+        this.pending.samples > this.onset &&
+        this.pending.items[0]?.speech === false
+      ) {
         this.pending.shift();
       }
-      return this.pending.shift()?.pcm ?? new Int16Array(pcm.length);
+      return this.pending.shift()?.pcm ?? this.silent(pcm.length);
     }
-    this.ring.keep(heard, onset);
+    if (this.word !== undefined) this.ring.keep(heard, this.onset); // only a word sends what came before it
     if (speech !== null) this.activity(speech, pcm.length);
     const found = this.word?.hear(pcm, sampleRate) ?? null;
     if (found !== null) this.rise(wake("word", found.word, found.score), [...this.ring.items]);
     // Woken by this very frame, the backlog starts with what followed the word: still silence now.
-    return new Int16Array(pcm.length); // W1
+    return this.silent(pcm.length); // W1
   }
 
   played(): void {
@@ -307,9 +314,15 @@ export class WakeGate implements Gate {
     this.vad?.reset?.();
   }
 
+  private silent(length: number): Int16Array {
+    if (this.silence.length !== length) this.silence = new Int16Array(length);
+    return this.silence;
+  }
+
   /** The bounds follow the microphone's rate. */
   private tune(rate: number): void {
     this.rate = rate;
+    this.onset = this.samples(ONSET_MS);
     this.ring.bound(this.samples(this.word?.delayMs ?? 0));
     this.pending.bound(this.samples(BACKLOG_MS));
   }

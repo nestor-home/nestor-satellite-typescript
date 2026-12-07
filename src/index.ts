@@ -10,7 +10,16 @@
  * `@nestor-home/satellite/video`.
  */
 
-export type { Gate, MediaNeeds, Peer, PeerEvents, SessionDescription, Voice } from "./audio.js";
+export type {
+  Gate,
+  MediaNeeds,
+  Peer,
+  PeerEvents,
+  RecordedSentence,
+  RecordedVoice,
+  SessionDescription,
+  Voice,
+} from "./audio.js";
 export type { Body } from "./body.js";
 export {
   DEVICE_CODE,
@@ -41,8 +50,6 @@ export {
   PairingError,
   type PairingOptions,
   type PairingOutputs,
-  type RecordedSentence,
-  type RecordedVoice,
 } from "./pairing.js";
 export {
   AUDIO_CAPTURE,
