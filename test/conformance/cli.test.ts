@@ -12,7 +12,7 @@ it("the Node CLI, a speaker that also writes, without a body, is conformant", as
     "--room",
     "salon",
     "--input",
-    "none",
+    `node ${join(ROOT, "test/conformance/hum.mjs")}`, // a room that hums: the microphone checks need sound
     "--output",
     "none",
     "--token-file",
@@ -21,7 +21,7 @@ it("the Node CLI, a speaker that also writes, without a body, is conformant", as
   ]);
   expect(output).not.toMatch(/^FAIL/m);
   expect(output).toContain("PASS  receives the core's audio (A1, A2)");
-  expect(output).toContain("PASS  sends its microphone audio (A1, A2)");
+  expect(output).toMatch(/^PASS .*sends its microphone audio/m);
   expect(output).toContain("PASS  acknowledges intent.text within 1 s");
   expect(output).toContain("PASS  reconnects with the same token after the core closes its link (L5)");
   expect(output).toContain("PASS  forgets a refused token and pairs again (L2, P8)");

@@ -26,7 +26,8 @@ function load(folder: URL): Record<string, Schema> {
 }
 
 const schemas = load(COPY);
-const ajv = new Ajv2020({ strict: true, strictTuples: false, allErrors: true });
+// `strictRequired` off: the server's schemas require a field in an `if`/`then` branch (a wake by word has its word).
+const ajv = new Ajv2020({ strict: true, strictTuples: false, strictRequired: false, allErrors: true });
 ajv.addKeyword("x-protocol").addKeyword("x-direction");
 addFormats.default(ajv);
 for (const schema of Object.values(schemas)) ajv.addSchema(schema);
@@ -58,6 +59,8 @@ it("knows every value the core may send", () => {
   expect(error?.error).toEqual({ enum: [...wire.PAIRING_ERRORS] });
   expect(error?.reason).toEqual({ enum: [...wire.REFUSAL_REASONS] });
   expect(field("update.status.json", "state")).toEqual({ enum: [...wire.UPDATE_STATES] });
+  expect(field("observation.wake.json", "by")).toEqual({ enum: [...wire.WAKE_BY] });
+  expect(field("intent.sleep.json", "reason")).toEqual({ enum: [...wire.SLEEP_REASONS] });
 });
 
 it("knows every message type of the protocol", () => {
@@ -69,15 +72,19 @@ it("knows every message type of the protocol", () => {
     "intent.behavior.json",
     "intent.expression.json",
     "intent.identify.json",
+    "intent.listen.json",
     "intent.media.close.json",
     "intent.media.open.json",
     "intent.media.snapshot.json",
+    "intent.sleep.json",
     "intent.text.json",
     "intent.update.json",
     "manifest.json",
     "media.snapshot.json",
     "observation.person.detected.json",
     "observation.speech.activity.json",
+    "observation.wake.cancelled.json",
+    "observation.wake.json",
     "pairing.enrollment.json",
     "pairing.error.json",
     "pairing.request.json",
@@ -102,6 +109,10 @@ describe("what the SDK sends follows the schema", () => {
     ["ack", wire.ack("intent-1")],
     ["observation.person.detected", wire.personDetected(2, 0.75)],
     ["observation.speech.activity", wire.speechActivity(true)],
+    ["observation.wake by word", wire.wake("word", "Hey Jarvis", 0.93)],
+    ["observation.wake by hand", wire.wake("manual")],
+    ["observation.wake to listen", wire.wake("listen")],
+    ["observation.wake.cancelled", wire.wakeCancelled()],
     ["update.status current", wire.updateStatus("current")],
     ["update.status available", wire.updateStatus("available", "0.6.0")],
     ["update.status failed", wire.updateStatus("failed", "0.6.0")],
@@ -138,6 +149,9 @@ describe("what the schema allows the core to send, the SDK reads", () => {
     { type: "intent.media.open", id: "m-11", at, payload: { session: "s", video: true, audio: true, max_s: 3600 } },
     { type: "intent.media.close", id: "m-12", at, payload: { session: "s" } },
     { type: "intent.media.snapshot", id: "m-13", at, payload: {} },
+    { type: "intent.listen", id: "m-14", at, payload: {} },
+    { type: "intent.sleep", id: "m-15", at, payload: { reason: "answered" } },
+    { type: "intent.sleep", id: "m-16", at, payload: { reason: "no_speech" } },
   ])("$type ($id)", (message) => {
     validate(message, `${message.type}.json`);
     expect(wire.parse(message).message?.type).toBe(message.type);

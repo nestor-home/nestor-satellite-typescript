@@ -18,6 +18,9 @@
       #say { display: flex; gap: 0.5rem; }
       #say input { flex: 1; }
       #live { color: #d33; font-weight: bold; }
+      #talk { font-size: 1.2rem; padding: 0.8rem 1.4rem; border-radius: 2rem; touch-action: none; user-select: none; }
+      #talk[data-waking="awake"] { background: #d33; color: white; border-color: #d33; }
+      #talk[data-waking="awake"]::before { content: "● "; }
       #log { font: 0.85rem ui-monospace, monospace; white-space: pre-wrap; }
     </style>
   </head>
@@ -35,6 +38,7 @@
     </form>
     <p id="status">Stopped.</p>
     <p id="live" hidden>● Filmed or heard by Nestor</p>
+    <p><button id="talk" type="button" data-waking="asleep" hidden>Asleep: hold or tap to talk</button></p>
     <p id="code" hidden></p>
     <form id="enroll" hidden>
       <label>Or type an enrollment code <input name="code" placeholder="K7QF-2M9X" required /></label>

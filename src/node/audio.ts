@@ -28,11 +28,20 @@ export interface AudioSink {
   close?(): Promise<void>;
 }
 
-/** A device without a microphone still sends a (silent) stream: the core's turn taking expects one. */
+/**
+ * A microphone that hears nothing, in real time like any other: a device without one still sends a
+ * (silent) stream, the core's turn taking expects one.
+ */
 export class SilenceSource implements AudioSource {
+  /** When the next 20 ms are heard, by `performance.now`. */
+  private next: number | null = null;
+
   constructor(readonly sampleRate = 48_000) {}
 
   async read(): Promise<Int16Array> {
+    const now = performance.now();
+    this.next = Math.max(this.next ?? now, now - FRAME_MS) + FRAME_MS;
+    await new Promise((resolve) => setTimeout(resolve, (this.next as number) - now));
     return new Int16Array((this.sampleRate * FRAME_MS) / 1000);
   }
 }

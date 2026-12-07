@@ -1,7 +1,16 @@
 /** An in-process voice whose audio connections the fake core answers: each answer is an `AudioSession`. */
 
-import type { Logger, MediaNeeds, Messages, Peer, PeerEvents, SessionDescription, Voice } from "../../src/index.js";
-import { type Speaker, SpokenCode } from "../../src/voice/index.js";
+import type {
+  Gate,
+  Logger,
+  MediaNeeds,
+  Messages,
+  Peer,
+  PeerEvents,
+  SessionDescription,
+  Voice,
+} from "../../src/index.js";
+import { BundledVoice, type Speaker } from "../../src/voice/index.js";
 import type { Answerer } from "./core.js";
 
 /** The core's side of one audio connection. */
@@ -16,6 +25,12 @@ export class AudioSession {
     this.peer.events.onAudio();
   }
 
+  /** The core's voice plays on the device, louder than silence (W5). */
+  speak(): void {
+    this.peer.events.onAudio();
+    this.peer.voice?.gate?.played();
+  }
+
   /** The connection fails. */
   drop(): void {
     this.peer.events.onClosed("dropped");
@@ -27,7 +42,10 @@ export class FakePeer implements Peer {
   accepted = false;
   closed = false;
 
-  constructor(readonly events: PeerEvents) {}
+  constructor(
+    readonly events: PeerEvents,
+    readonly voice: FakeVoice | null = null,
+  ) {}
 
   async offer(): Promise<SessionDescription> {
     return { sdp: this.id, type: "offer" };
@@ -57,8 +75,18 @@ export class FakeVoice implements Voice, Answerer<AudioSession> {
   /** What each `open` was asked for. */
   readonly opened: MediaNeeds[] = [];
   closed = 0;
-  /** The next opens fail (the microphone refused). */
+  /** The next opens fail. */
   openFailures = 0;
+  /** The next times the microphone is asked to open, it is refused. */
+  listenFailures = 0;
+  /** How many times the microphone was asked to open. */
+  listened = 0;
+  /** The gate the microphone is heard through, while it is open. */
+  gate: Gate | null = null;
+  /** What went out of each frame heard, while a connection sent it. */
+  readonly sent: Int16Array[] = [];
+  private sending = false;
+  private stopListening: (() => void) | null = null;
   private readonly speaker: Speaker | undefined;
 
   constructor(options: FakeVoiceOptions = {}) {
@@ -67,25 +95,58 @@ export class FakeVoice implements Voice, Answerer<AudioSession> {
     this.speaker = options.speaker;
   }
 
-  codeVoice(messages: Messages, logger: Logger): SpokenCode | undefined {
-    return this.speaker === undefined ? undefined : new SpokenCode(this.speaker, messages, { logger });
+  recorded(messages: Messages, logger: Logger): BundledVoice | undefined {
+    return this.speaker === undefined ? undefined : new BundledVoice(this.speaker, messages, { logger });
+  }
+
+  async listen(gate: Gate, signal: AbortSignal): Promise<void> {
+    this.listened += 1;
+    if (this.listenFailures > 0) {
+      this.listenFailures -= 1;
+      throw new Error("NotAllowedError: the microphone was refused");
+    }
+    this.gate = gate;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+        this.stopListening = () => reject(new Error("the microphone was unplugged"));
+      });
+    } finally {
+      this.gate = null;
+      this.stopListening = null;
+    }
+  }
+
+  /** The microphone hears `pcm` (16 kHz): what goes out of it, when a connection sends it. */
+  hear(pcm: Int16Array): Int16Array | null {
+    if (this.gate === null) throw new Error("the microphone is not open");
+    const out = this.gate.pass(pcm, 16_000);
+    if (!this.sending) return null;
+    this.sent.push(out);
+    return out;
+  }
+
+  /** The microphone fails. */
+  unplug(): void {
+    this.stopListening?.();
   }
 
   async open(needs: MediaNeeds): Promise<void> {
+    this.opened.push(needs);
     if (this.openFailures > 0) {
       this.openFailures -= 1;
-      this.opened.push(needs);
-      throw new Error("NotAllowedError: the microphone was refused");
+      throw new Error("the speaker did not open");
     }
-    this.opened.push(needs);
+    this.sending = needs.capture;
   }
 
   async close(): Promise<void> {
     this.closed += 1;
+    this.sending = false;
   }
 
   createPeer(events: PeerEvents): Peer {
-    const peer = new FakePeer(events);
+    const peer = new FakePeer(events, this);
     this.peers.push(peer);
     return peer;
   }

@@ -1,13 +1,13 @@
 /**
  * What the satellite does with each message from the core: hand intents to the body (the
  * assistant's words to the text display, an update to the updater, media sessions and pictures to
- * the sessions) and acknowledge them, take note of the welcome. The link
+ * the sessions, listening and sleeping to the microphone's gate) and acknowledge them, take note of the welcome. The link
  * reports itself up to the body once it is welcomed.
  */
 
 import { type Body, callBody } from "./body.js";
 import { describe, type Logger, quietLogger } from "./log.js";
-import { type AckMessage, ack, type MediaIntent, parse, type Welcome } from "./wire.js";
+import { type AckMessage, ack, type MediaIntent, parse, type WakeIntent, type Welcome } from "./wire.js";
 
 export type Outcome = "nothing" | "welcomed";
 
@@ -25,6 +25,8 @@ export class Dispatcher {
     private readonly update?: (version: string) => void,
     /** Media intents, with their id (a picture names the intent it answers); returns at once. */
     private readonly media?: (id: string, intent: MediaIntent) => void,
+    /** `intent.listen` and `intent.sleep`, for the microphone's gate; returns at once. */
+    private readonly wake?: (intent: WakeIntent) => void,
   ) {}
 
   handle(raw: string): Outcome {
@@ -65,6 +67,10 @@ export class Dispatcher {
       case "intent.media.close":
       case "intent.media.snapshot":
         this.call(() => this.media?.(received.id, message));
+        break;
+      case "intent.listen":
+      case "intent.sleep":
+        this.call(() => this.wake?.(message));
         break;
     }
     this.reply(ack(received.id)); // received, whatever the body made of it

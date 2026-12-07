@@ -2,7 +2,8 @@
 
 /**
  * A browser tab as a Nestor satellite: it writes with the assistant, and talks aloud too when asked
- * (microphone and speaker). The device code is on screen (and said with the bundled voice, if
+ * (microphone and speaker): asleep, nothing of the room goes out; holding or tapping the talk button
+ * (or the space bar) wakes it until Nestor answers, a tap while it listens cuts it off. The device code is on screen (and said with the bundled voice, if
  * asked), an enrollment code can be typed in the page, scanned with the camera (if asked) or passed
  * in the address; intents are logged.
  *
@@ -25,6 +26,7 @@ const sayForm = $<HTMLFormElement>("say");
 const chat = $<HTMLUListElement>("chat");
 const status = $<HTMLParagraphElement>("status");
 const code = $<HTMLParagraphElement>("code");
+const talk = $<HTMLButtonElement>("talk");
 const params = new URLSearchParams(location.search);
 
 function log(line: string): void {
@@ -70,7 +72,8 @@ async function start({ room, id, enrollment, voice, speak, qr, camera }: Start):
       input: true,
       display: (text, final) => bubble(text, "nestor", final),
     },
-    // audio.capture and audio.playback, when asked for. The microphone opens once Nestor allows it.
+    // audio.capture and audio.playback, when asked for. The microphone is heard in the tab only: it
+    // goes to Nestor once woken (the talk button), and Nestor puts it back to sleep once it answered.
     ...(aloud === undefined ? {} : { voice: aloud }),
     ...(lens === undefined ? {} : { camera: lens }),
     // media.indicator: the page says when someone watches or calls through it.
@@ -105,14 +108,34 @@ async function start({ room, id, enrollment, voice, speak, qr, camera }: Start):
         void document.body.offsetWidth; // restart the animation
         document.body.classList.add("identify");
       },
+      // Asleep or awake: the talk button shows whether the microphone goes to Nestor.
+      waking: (state) => {
+        talk.dataset.waking = state;
+        talk.textContent = state === "awake" ? "Listening: tap to stop" : "Asleep: hold or tap to talk";
+        log(`waking ${state}`);
+      },
       connected: (up) => {
         code.hidden = true;
         enrollForm.hidden = true;
         sayForm.hidden = !up;
+        talk.hidden = !up || aloud === undefined;
         status.textContent = up ? `Connected in ${room}.` : "Reconnecting…";
         log(up ? "connected" : "disconnected");
       },
     },
+  });
+  // A person wakes it (observation.wake, by: manual), or cuts it off while it listens.
+  const press = () => {
+    if (!satellite.cancel()) satellite.wake(); // refused: the log says why (Nestor out of reach, a call…)
+  };
+  talk.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    press();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.code !== "Space" || event.repeat || talk.hidden || event.target instanceof HTMLInputElement) return;
+    event.preventDefault();
+    press();
   });
   enrollForm.addEventListener("submit", (event) => {
     event.preventDefault();

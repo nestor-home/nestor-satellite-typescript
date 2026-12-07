@@ -9,20 +9,35 @@
  *
  * One `Peer` is one audio connection to the core: an audio track each way, nothing else (messages
  * travel on the link).
+ *
+ * The microphone is heard for the satellite's whole life (`listen`), on the device only: every frame
+ * goes through the SDK's `Gate` (`./wake.ts`, rules W1 to W6), and what the gate returns is what the
+ * audio connection sends. Asleep, that is silence.
  */
 
 import type { Messages } from "./i18n.js";
 import type { Logger } from "./log.js";
-import type { CodeVoice } from "./pairing.js";
+import type { RecordedVoice } from "./pairing.js";
 
 export interface SessionDescription {
   readonly sdp: string;
   readonly type: "offer" | "answer";
 }
 
+/**
+ * Between the microphone and the core: what goes out of each frame the microphone hears (W1 to W6).
+ * A voice hands it every frame, in order, and sends what it returns in its place.
+ */
+export interface Gate {
+  /** A frame heard (16-bit mono PCM, about 20 ms): the frame to send in its place. Returns at once. */
+  pass(pcm: Int16Array, sampleRate: number): Int16Array;
+  /** The core's voice is being played, louder than silence (`VOICED_PEAK`): W5 counts from it. */
+  played(): void;
+}
+
 /** What the household allowed this device to do with its audio, for one connection. */
 export interface MediaNeeds {
-  /** `audio.capture` is allowed: the microphone opens. */
+  /** `audio.capture` is allowed: the connection sends what the gate passes. */
   readonly capture: boolean;
   /** `audio.playback` is allowed: the core's voice is played. */
   readonly playback: boolean;
@@ -48,15 +63,20 @@ export interface Voice {
   /** The device has a speaker: declares `audio.playback`. */
   readonly playback: boolean;
   /**
-   * Says the device code aloud with the bundled voice while the device waits to be paired, on the
-   * speaker the core's voice plays on; `undefined` when the device has none.
+   * The bundled voice, on the speaker the core's voice plays on: it says the device code while the
+   * device waits to be paired, and that Nestor cannot be reached; `undefined` when the device has none.
    */
-  codeVoice?(messages: Messages, logger: Logger): CodeVoice | undefined;
-  /** Open the audio devices for one connection (the microphone only when `capture` is allowed). */
+  recorded?(messages: Messages, logger: Logger): RecordedVoice | undefined;
+  /**
+   * Hear the microphone (with `capture`) until `signal` aborts: every frame through `gate`, what it
+   * returns sent on the open connection, if any. Rejects when the microphone fails or cannot open.
+   */
+  listen(gate: Gate, signal: AbortSignal): Promise<void>;
+  /** Open the speaker for one connection, and send what the gate passes when `capture` is allowed. */
   open(needs: MediaNeeds): Promise<void>;
   /** One audio connection, on the devices `open` opened; `events` say how it goes. */
   createPeer(events: PeerEvents): Peer | Promise<Peer>;
-  /** Release the audio devices; called after each connection, and when the satellite stops. */
+  /** Release what `open` opened; called after each connection, and when the satellite stops. */
   close(): Promise<void>;
 }
 

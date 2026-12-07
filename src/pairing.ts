@@ -70,15 +70,23 @@ export interface PairingOutputs {
   /** Say `text` aloud, in the device's voice. Declares `device_code.speech`. */
   readonly speak?: ((text: string) => void) | undefined;
   /**
-   * Say the device code with the bundled voice (`SpokenCode`), when there is no `speak`: a new code
+   * Say the device code with the bundled voice (`BundledVoice`), when there is no `speak`: a new code
    * replaces the one being said, and it stops once pairing ends. Declares `device_code.speech`.
    */
-  readonly voice?: CodeVoice | undefined;
+  readonly voice?: RecordedVoice | undefined;
 }
 
-/** What says a device code aloud by itself (`SpokenCode`). */
-export interface CodeVoice {
-  say(code: string): void;
+/** The sentences the bundled voice says whole, each from one recorded clip. */
+export type RecordedSentence = "core-unreachable-speech";
+
+/** What says something aloud by itself, from recorded clips (`BundledVoice`): the next one cuts the one being said. */
+export interface RecordedVoice {
+  /** Say a device code. */
+  sayCode(code: string): void;
+  /** Say one of the recorded sentences. */
+  say(sentence: RecordedSentence): void;
+  /** Whether something is being said. */
+  readonly speaking: boolean;
   stop(): void;
 }
 
@@ -430,7 +438,7 @@ export class Pairing {
     this.logger.warn(this.messages.format("device-code-log", { code }));
     if (display) this.output(() => display(code, this.messages.format("device-code-display")));
     if (speak) this.output(() => speak(this.messages.format("device-code-speech", { digits: [...code].join(", ") })));
-    else if (voice) this.output(() => voice.say(code));
+    else if (voice) this.output(() => voice.sayCode(code));
     if (!display && !speak && !voice) this.logger.warn(this.messages.format("headless-hint"));
   }
 

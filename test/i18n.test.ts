@@ -10,6 +10,7 @@ const ARGS = {
   seconds: 3,
   error: "HTTP 503",
   version: "0.6.0",
+  state: "awake",
 };
 
 const catalogues = { en, fr };

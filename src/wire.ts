@@ -3,9 +3,10 @@
  *
  * Messages on the link, a WebSocket: one JSON envelope `{type, id, at, payload}` per text frame.
  *
- * The satellite sends `hello` (its manifest and token) first, then `ack`s, observations, typed text,
- * `update.status` and `media.snapshot`; the core sends `welcome` and `intent.*` (`intent.media.*`
- * included). Reading is strict about the messages this SDK knows (a malformed one is a
+ * The satellite sends `hello` (its manifest and token) first, then `ack`s, observations
+ * (`observation.wake` and `observation.wake.cancelled` included), typed text, `update.status` and
+ * `media.snapshot`; the core sends `welcome` and `intent.*` (`intent.media.*`, `intent.listen` and
+ * `intent.sleep` included). Reading is strict about the messages this SDK knows (a malformed one is a
  * `ProtocolError`) and lenient about the ones it does not: an unknown type from a newer core is
  * returned as `null`, so it never breaks an older driver.
  *
@@ -34,6 +35,8 @@ export const MAX_SHOWN_TEXT = 16_000;
 export const MAX_SNAPSHOT = 4_000_000;
 /** `intent.media.open`: a session lasts 1 to 3,600 s at most. */
 export const MAX_SESSION_S = 3600;
+/** `observation.wake`: a wake word holds 1 to 64 characters. */
+export const MAX_WAKE_WORD = 64;
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i;
 
 export interface Envelope<Type extends string, Payload> {
@@ -50,6 +53,14 @@ export type PersonDetectedMessage = Envelope<
   { readonly count: number; readonly confidence: number }
 >;
 export type SpeechActivityMessage = Envelope<"observation.speech.activity", { readonly active: boolean }>;
+/** What woke the device: its word, a person (a button, a touch, its program), or the core's `intent.listen` (W5). */
+export const WAKE_BY = ["word", "manual", "listen"] as const;
+export type WakeBy = (typeof WAKE_BY)[number];
+export type WakeMessage = Envelope<
+  "observation.wake",
+  { readonly by: "word"; readonly word: string; readonly score: number } | { readonly by: Exclude<WakeBy, "word"> }
+>;
+export type WakeCancelledMessage = Envelope<"observation.wake.cancelled", Record<string, never>>;
 export type TextInputMessage = Envelope<"input.text", { readonly text: string }>;
 /** Where the device's own software stands: `version` goes with every state but `current`. */
 export const UPDATE_STATES = ["current", "available", "installing", "failed"] as const;
@@ -66,6 +77,8 @@ export type SatelliteMessage =
   | AckMessage
   | PersonDetectedMessage
   | SpeechActivityMessage
+  | WakeMessage
+  | WakeCancelledMessage
   | TextInputMessage
   | UpdateStatusMessage
   | MediaSnapshotMessage;
@@ -102,6 +115,29 @@ export function personDetected(count: number, confidence: number): PersonDetecte
 export function speechActivity(active: boolean): SpeechActivityMessage {
   if (typeof active !== "boolean") throw new ProtocolError("speech activity is true or false");
   return envelope("observation.speech.activity", { active });
+}
+
+/** The device woke (W2, W3, W5): by its `word`, heard with `score`; by a person or the core's `intent.listen`, with neither. */
+export function wake(by: "word", word: string, score: number): WakeMessage;
+export function wake(by: Exclude<WakeBy, "word">): WakeMessage;
+export function wake(by: WakeBy, word?: string, score?: number): WakeMessage {
+  if (!WAKE_BY.includes(by)) throw new ProtocolError(`observation.wake: unknown trigger ${JSON.stringify(by)}`);
+  if (by !== "word") {
+    if (word !== undefined || score !== undefined) {
+      throw new ProtocolError("observation.wake: a word and its score go with a wake by word only");
+    }
+    return envelope("observation.wake", { by });
+  }
+  const length = typeof word === "string" ? characters(word) : 0;
+  if (length === 0 || length > MAX_WAKE_WORD) {
+    throw new ProtocolError(`observation.wake: a wake word holds 1 to ${MAX_WAKE_WORD} characters`);
+  }
+  return envelope("observation.wake", { by, word: word as string, score: unit(score, "observation.wake.score") });
+}
+
+/** A person cut the device off while it was awake (W4). */
+export function wakeCancelled(): WakeCancelledMessage {
+  return envelope("observation.wake.cancelled", {});
 }
 
 /** What a person typed on the device: a turn of its room's conversation. */
@@ -223,6 +259,23 @@ export interface SnapshotIntent {
 }
 
 export type MediaIntent = MediaOpenIntent | MediaCloseIntent | SnapshotIntent;
+
+/** Listen for the answer to what the core just said aloud (W5): only right after its voice played. Needs `audio.capture`. */
+export interface ListenIntent {
+  readonly type: "intent.listen";
+}
+
+/** Why the core puts the device to sleep. */
+export const SLEEP_REASONS = ["answered", "no_speech"] as const;
+export type SleepReason = (typeof SLEEP_REASONS)[number];
+
+/** Back to sleep (W4), whatever the reason: one a newer core added is `null`, and still puts it to sleep. */
+export interface SleepIntent {
+  readonly type: "intent.sleep";
+  readonly reason: SleepReason | null;
+}
+
+export type WakeIntent = ListenIntent | SleepIntent;
 export type Intent =
   | BehaviorIntent
   | ExpressionIntent
@@ -230,7 +283,8 @@ export type Intent =
   | IdentifyIntent
   | TextIntent
   | UpdateIntent
-  | MediaIntent;
+  | MediaIntent
+  | WakeIntent;
 export type CoreMessage = Welcome | Intent;
 
 export interface Received {
@@ -306,8 +360,13 @@ function read(type: string, payload: Record<string, unknown>): CoreMessage | nul
     case "intent.media.close":
       exactKeys(payload, ["session"], ["session"], type);
       return { type, session: session(payload.session, type) };
+    case "intent.sleep": {
+      // Any intent.sleep puts the device to sleep (W4): what it carries is never a reason to stay awake.
+      return { type, reason: SLEEP_REASONS.find((reason) => reason === payload.reason) ?? null };
+    }
     case "intent.beat":
     case "intent.identify":
+    case "intent.listen":
     case "intent.media.snapshot":
       exactKeys(payload, [], [], type);
       return { type };

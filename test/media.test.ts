@@ -234,6 +234,28 @@ describe("media sessions", () => {
     expect(again.peer).not.toBe(talking.peer);
   });
 
+  it("have the microphone whole in a call: the device falls asleep and nothing wakes it meanwhile", async () => {
+    const running = await start({ camera: undefined });
+    const { core, voice, satellite } = running;
+    const link = await welcomed(running, CALL);
+    await core.audio.next();
+    await until(() => satellite.audioConnections === 1 && voice.gate !== null);
+    voice.hear(new Int16Array(320));
+    satellite.wake();
+    core.opened.add("call");
+    open(link, "call", { video: false, audio: true });
+    await core.media.next();
+    expect(satellite.waking).toBe("asleep");
+    expect(voice.hear(new Int16Array(320).fill(1200))?.[0]).toBe(1200); // the person who called hears the room
+    expect(satellite.wake()).toBe(false);
+    expect(running.warnings).toContain("Not woken: a call has the microphone.");
+    link.send(message("intent.media.close", { session: "call" }));
+    await core.audio.next();
+    await until(() => satellite.audioConnections === 2);
+    expect(voice.hear(new Int16Array(320).fill(1200))?.[0]).toBe(0); // asleep again: silence to the assistant
+    expect(satellite.wake()).toBe(true);
+  });
+
   it("carry the voice's microphone and speaker with the camera's video in a call that films", async () => {
     const running = await start();
     const link = await welcomed(running, EVERYTHING);
