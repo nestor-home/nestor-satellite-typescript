@@ -28,7 +28,7 @@ export class AudioSession {
   /** The core's voice plays on the device, louder than silence (W5). */
   speak(): void {
     this.peer.events.onAudio();
-    this.peer.voice?.gate?.played();
+    this.peer.voice?.gate?.played(new Int16Array(320).fill(3000));
   }
 
   /** The connection fails. */

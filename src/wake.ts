@@ -35,12 +35,15 @@ const BACKLOG_MS = 5000;
 const SPEECH_ON_MS = 200;
 const SPEECH_OFF_MS = 1000;
 /** What a voice activity may take to tell speech began (Silero: 60 ms): never skipped before speech. */
-export const ONSET_MS = 100;
+const ONSET_MS = 100;
 /** A frame of the core's voice louder than this (of 32767) is its voice, not silence. */
-export const VOICED_PEAK = 256;
+const VOICED_PEAK = 256;
 
 /** Where the microphone stands, for the body to show it. */
 export type Waking = "asleep" | "awake";
+
+/** What the microphone goes to: the audio connection with the assistant, or a call a person opened. */
+export type MicrophoneUser = "assistant" | "call";
 
 /** A word heard on the device. */
 export interface Detection {
@@ -96,8 +99,7 @@ interface Heard {
 class Frames {
   readonly items: Heard[] = [];
   samples = 0;
-
-  constructor(private limit: number) {}
+  private limit = 0;
 
   bound(limit: number): void {
     this.limit = limit;
@@ -147,15 +149,13 @@ export class WakeGate implements Gate {
   /** What goes out instead of the room: never written to, shared by every frame of its length. */
   private silence = new Int16Array(0);
   /** What was heard since a word may have ended (W1). */
-  private readonly ring = new Frames(0);
+  private readonly ring = new Frames();
   /** Awake, heard and not yet sent. */
-  private readonly pending = new Frames(0);
+  private readonly pending = new Frames();
   /** The microphone is heard: frames came since it opened. */
   hearing = false;
-  /** An audio connection sends what the gate passes. */
-  private connected = false;
-  /** A call has the microphone whole. */
-  private calling = false;
+  /** Who the microphone goes to, if anyone: the gate's passes to the assistant, or the whole of it to a call. */
+  private user: MicrophoneUser | null = null;
   private playedAt: number | null = null;
   /** W6: what was said of the room, and for how many samples the room differs from it. */
   private speaking = false;
@@ -169,14 +169,15 @@ export class WakeGate implements Gate {
 
   /** Whether a wake reaches the core: the microphone heard, an audio connection to send it on. */
   get open(): boolean {
-    return this.hearing && this.connected;
+    return this.hearing && this.user === "assistant";
   }
 
   pass(pcm: Int16Array, sampleRate: number): Int16Array {
     if (sampleRate !== this.rate) this.tune(sampleRate);
     this.hearing = true;
-    if (this.calling) return pcm; // the call has the microphone: nothing is listened to for waking
-    const speech = this.vad === undefined ? null : this.detect("vad", () => this.vad?.speech(pcm, sampleRate) ?? null);
+    if (this.user === "call") return pcm; // the call has the microphone: nothing is listened to for waking
+    const vad = this.vad;
+    const speech = vad === undefined ? null : this.detect("vad", () => vad.speech(pcm, sampleRate));
     const heard: Heard = { pcm, speech };
     if (this.state === "awake") {
       this.pending.keep(heard, this.onset);
@@ -192,16 +193,26 @@ export class WakeGate implements Gate {
     }
     if (this.word !== undefined) this.ring.keep(heard, this.onset); // only a word sends what came before it
     if (speech !== null) this.activity(speech, pcm.length);
-    const found =
-      this.word === undefined ? null : this.detect("wake word", () => this.word?.hear(pcm, sampleRate) ?? null);
-    const said = found === null ? null : this.detect("wake word", () => wake("word", found.word, found.score));
+    const word = this.word;
+    const said =
+      word === undefined
+        ? null
+        : this.detect("word", () => {
+            const found = word.hear(pcm, sampleRate);
+            return found === null ? null : wake("word", found.word, found.score);
+          });
     if (said !== null) this.rise(said, [...this.ring.items]);
     // Woken by this very frame, the backlog starts with what followed the word: still silence now.
     return this.silent(pcm.length); // W1
   }
 
-  played(): void {
-    this.playedAt = this.now();
+  played(pcm: Int16Array): void {
+    for (const sample of pcm) {
+      if (sample > VOICED_PEAK || sample < -VOICED_PEAK) {
+        this.playedAt = this.now();
+        return;
+      }
+    }
   }
 
   /** The microphone stopped (it failed, or the satellite stopped): asleep, nobody heard speaking any more. */
@@ -214,18 +225,18 @@ export class WakeGate implements Gate {
     this.forget();
   }
 
-  /** An audio connection that captures started or ended; its end puts the device to sleep (W4). */
-  connect(up: boolean): void {
-    this.connected = up;
-    if (!up) this.sleep();
-  }
-
-  /** A call a person opened has the microphone whole, or gave it back. */
-  call(on: boolean): void {
-    if (on) this.sleep();
-    this.calling = on;
-    this.playedAt = null; // a call's voice is a person's, not the core's (W5)
-    this.forget(); // nothing heard before or during the call carries over to the next wake
+  /**
+   * The microphone goes to `user` from now on, or to nobody (`null`). Asleep unless it still goes to the
+   * assistant: the end of its audio connection ends the wake (W4).
+   */
+  use(user: MicrophoneUser | null): void {
+    const calls = user === "call" || this.user === "call";
+    if (user !== "assistant") this.sleep();
+    this.user = user;
+    if (calls) {
+      this.playedAt = null; // a call's voice is a person's, not the core's (W5)
+      this.forget(); // nothing heard before or during the call carries over to the next wake
+    }
   }
 
   /** A manual action (W2): whether it is awake now. */
@@ -258,7 +269,6 @@ export class WakeGate implements Gate {
     }
     if (
       this.state === "asleep" &&
-      !this.calling &&
       this.open &&
       this.playedAt !== null &&
       this.now() - this.playedAt <= LISTEN_AFTER_MS &&
@@ -269,18 +279,18 @@ export class WakeGate implements Gate {
   }
 
   /** What a driver's detector made of a frame; one that fails (or says something off-contract) is logged and heard as nothing. */
-  private detect<T>(what: string, run: () => T): T | null {
+  private detect<T>(detector: "word" | "vad", run: () => T): T | null {
     try {
       return run();
     } catch (error) {
-      this.options.logger.warn(`the ${what} failed: ${describe(error)}`);
+      this.options.logger.warn(this.options.messages.format("detector-failed", { detector, error: describe(error) }));
       return null;
     }
   }
 
   /** Asleep, a trigger (W2). */
   private rise(message: SatelliteMessage, backlog: Heard[]): boolean {
-    if (this.calling) {
+    if (this.user === "call") {
       this.options.logger.warn(this.options.messages.format("wake-in-call"));
       return false;
     }
@@ -288,7 +298,7 @@ export class WakeGate implements Gate {
       this.options.logger.warn(this.options.messages.format("wake-no-microphone"));
       return false;
     }
-    if (!this.connected || !this.options.send(AUDIO_CAPTURE, message)) {
+    if (this.user !== "assistant" || !this.options.send(AUDIO_CAPTURE, message)) {
       this.forget(); // heard once: the word starts over
       this.options.unreachable(); // nobody to wake for: the device says so, and sleeps on
       return false;

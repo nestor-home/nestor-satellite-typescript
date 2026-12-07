@@ -12,7 +12,6 @@
 import type { Gate, MediaNeeds, Peer, PeerEvents, RecordedVoice, Voice } from "../audio.js";
 import type { Messages } from "../i18n.js";
 import { describe, type Logger, quietLogger } from "../log.js";
-import { VOICED_PEAK } from "../wake.js";
 import { BundledVoice, type Speaker } from "./spoken.js";
 import { type AudioBridge, W3cPeer, type W3cPeerConnectionConstructor, type W3cTrack } from "./w3c.js";
 
@@ -23,7 +22,7 @@ export interface AudioElementLike {
 }
 
 /** The part of Web Audio the microphone's gate runs on (`AudioContext` fits). */
-export interface GateContextLike {
+interface GateContextLike {
   readonly sampleRate: number;
   readonly audioWorklet: { addModule(url: string): Promise<void> };
   resume(): Promise<void>;
@@ -32,7 +31,7 @@ export interface GateContextLike {
   createMediaStreamDestination(): AudioNodeLike & { readonly stream: { getAudioTracks(): W3cTrack[] } };
 }
 
-export interface AudioNodeLike {
+interface AudioNodeLike {
   connect(destination: AudioNodeLike, output?: number, input?: number): unknown;
   disconnect(): void;
 }
@@ -48,7 +47,7 @@ type GateNodeConstructor = new (
     numberOfInputs: number;
     numberOfOutputs: number;
     outputChannelCount: number[];
-    processorOptions: { frame: number; peak: number };
+    processorOptions: { frame: number };
   },
 ) => GateNodeLike;
 
@@ -84,24 +83,40 @@ const DEFAULT_MICROPHONE = { echoCancellation: true, noiseSuppression: true, aut
 const GATE = "nestor-gate";
 
 /**
- * The gate's audio thread: the microphone (input 0) cut into 20 ms frames of 16-bit PCM posted to the
- * page, what the page posts back played on the output (one frame of slack, silence when it runs dry,
- * the oldest dropped past 200 ms), and whether the core's voice (input 1) plays louder than silence.
+ * The gate's audio thread: the microphone (input 0) and the core's voice as it plays (input 1) cut into
+ * 20 ms frames of 16-bit PCM posted to the page (\`{heard}\`, \`{played}\`), and what the page posts back
+ * played on the output (one frame of slack, silence when it runs dry, the oldest dropped past 200 ms).
  */
 const WORKLET = `
+class Framer {
+  constructor(size, kind, port) {
+    this.size = size;
+    this.kind = kind;
+    this.port = port;
+    this.frame = new Int16Array(size);
+    this.at = 0;
+  }
+  push(samples) {
+    for (let i = 0; i < samples.length; i++) {
+      this.frame[this.at++] = Math.max(-32768, Math.min(32767, Math.round(samples[i] * 32768)));
+      if (this.at === this.size) {
+        this.port.postMessage({ [this.kind]: this.frame }, [this.frame.buffer]); // handed over: a fresh one follows
+        this.frame = new Int16Array(this.size);
+        this.at = 0;
+      }
+    }
+  }
+}
 class NestorGate extends AudioWorkletProcessor {
   constructor(options) {
     super();
-    const { frame, peak } = options.processorOptions;
-    this.peak = peak;
-    this.size = frame;
-    this.frame = new Int16Array(frame);
-    this.at = 0;
+    const { frame } = options.processorOptions;
+    this.heard = new Framer(frame, "heard", this.port);
+    this.played = new Framer(frame, "played", this.port);
     this.queue = [new Int16Array(frame)];
     this.offset = 0;
     this.limit = frame * 10;
     this.queued = frame;
-    this.voicedAt = -1;
     this.port.onmessage = (event) => {
       this.queue.push(event.data);
       this.queued += event.data.length;
@@ -113,26 +128,9 @@ class NestorGate extends AudioWorkletProcessor {
   }
   process(inputs, outputs) {
     const heard = inputs[0][0];
-    if (heard) {
-      for (let i = 0; i < heard.length; i++) {
-        this.frame[this.at++] = Math.max(-32768, Math.min(32767, Math.round(heard[i] * 32768)));
-        if (this.at === this.size) {
-          this.port.postMessage(this.frame, [this.frame.buffer]); // handed over: a fresh one follows
-          this.frame = new Int16Array(this.size);
-          this.at = 0;
-        }
-      }
-    }
+    if (heard) this.heard.push(heard);
     const played = inputs[1] && inputs[1][0];
-    if (played && currentTime - this.voicedAt > 0.1) {
-      for (let i = 0; i < played.length; i++) {
-        if (Math.abs(played[i]) > this.peak) {
-          this.voicedAt = currentTime;
-          this.port.postMessage("played");
-          break;
-        }
-      }
-    }
+    if (played) this.played.push(played);
     const out = outputs[0][0];
     for (let i = 0; i < out.length; i++) {
       const first = this.queue[0];
@@ -173,9 +171,8 @@ class BrowserVoice implements Voice, AudioBridge {
   private connection: W3cPeerConnectionConstructor | null = null;
   /** Built for the first that needs it (the microphone, or a connection that sends): silence until heard. */
   private graph: Promise<GateGraph> | null = null;
-  private listening = false;
-  /** Connections waiting for the graph: it stays while they do. */
-  private opening = 0;
+  /** Who needs the graph (the microphone, a connection that sends): it closes when nobody does. */
+  private users = 0;
   private sending: GateGraph | null = null;
   private element: AudioElementLike | null = null;
   private playing = false;
@@ -206,15 +203,15 @@ class BrowserVoice implements Voice, AudioBridge {
     }
     const microphone = stream.getAudioTracks()[0];
     if (microphone === undefined) throw new Error("the microphone gave no audio track");
-    this.listening = true;
     let source: AudioNodeLike | null = null;
     let graph: GateGraph | null = null;
     try {
-      graph = await this.built();
+      graph = await this.acquire();
       const { context, node } = graph;
       node.port.onmessage = ({ data }) => {
-        if (data instanceof Int16Array) node.port.postMessage(gate.pass(data, context.sampleRate));
-        else if (this.playing) gate.played();
+        const { heard, played } = data as { heard?: Int16Array; played?: Int16Array };
+        if (heard !== undefined) node.port.postMessage(gate.pass(heard, context.sampleRate));
+        else if (played !== undefined) gate.played(played);
       };
       source = context.createMediaStreamSource(stream);
       source.connect(node, 0, 0);
@@ -224,11 +221,12 @@ class BrowserVoice implements Voice, AudioBridge {
         if (signal.aborted) resolve();
       });
     } finally {
-      this.listening = false;
       source?.disconnect();
-      if (graph !== null) graph.node.port.onmessage = null;
       microphone.stop();
-      await this.release();
+      if (graph !== null) {
+        graph.node.port.onmessage = null;
+        await this.release();
+      }
     }
   }
 
@@ -239,14 +237,7 @@ class BrowserVoice implements Voice, AudioBridge {
     this.playing = needs.playback && this.playback;
     if (this.playing) this.element = this.options.element ?? (media.Audio ? new media.Audio() : null);
     // What the gate passes: silence until the microphone is heard.
-    this.sending = null;
-    if (!needs.capture || !this.capture) return;
-    this.opening += 1;
-    try {
-      this.sending = await this.built();
-    } finally {
-      this.opening -= 1;
-    }
+    if (needs.capture && this.capture) this.sending = await this.acquire();
   }
 
   createPeer(events: PeerEvents): Peer {
@@ -255,10 +246,11 @@ class BrowserVoice implements Voice, AudioBridge {
   }
 
   async close(): Promise<void> {
+    const sending = this.sending;
     this.sending = null;
     this.playing = false;
     if (this.element !== null) this.element.srcObject = null;
-    await this.release();
+    if (sending !== null) await this.release();
   }
 
   outgoing(): W3cTrack | null {
@@ -275,7 +267,7 @@ class BrowserVoice implements Voice, AudioBridge {
     element.play().catch((error: unknown) => {
       this.logger.warn(`the core's voice cannot play yet (start the satellite from a click): ${describe(error)}`);
     });
-    // W5: the gate hears when the core's voice plays louder than silence.
+    // W5: the gate hears the core's voice as it plays.
     let level: AudioNodeLike | null = null;
     const graph = this.sending;
     if (graph !== null && stream !== null) {
@@ -288,21 +280,28 @@ class BrowserVoice implements Voice, AudioBridge {
     };
   }
 
-  /** The gate's graph, built once for whoever needs it first. */
-  private built(): Promise<GateGraph> {
+  /** The gate's graph, built for the first that needs it; each `acquire` that resolves is `release`d once. */
+  private async acquire(): Promise<GateGraph> {
+    this.users += 1;
     this.graph ??= build().catch((error: unknown) => {
       this.graph = null;
       throw error;
     });
-    return this.graph;
+    try {
+      return await this.graph;
+    } catch (error) {
+      this.users -= 1;
+      throw error;
+    }
   }
 
   /** Close Web Audio once neither the microphone nor a connection needs it. */
   private async release(): Promise<void> {
+    this.users -= 1;
     const graph = this.graph;
-    if (graph === null || this.listening || this.opening > 0 || this.sending !== null) return;
+    if (graph === null || this.users > 0) return;
     this.graph = null;
-    await (await graph.catch(() => null))?.context.close().catch(() => {});
+    await (await graph).context.close().catch(() => {});
   }
 }
 
@@ -321,7 +320,7 @@ async function build(): Promise<GateGraph> {
       numberOfInputs: 2,
       numberOfOutputs: 1,
       outputChannelCount: [1],
-      processorOptions: { frame: Math.round(context.sampleRate / 50), peak: VOICED_PEAK / 32768 }, // 20 ms
+      processorOptions: { frame: Math.round(context.sampleRate / 50) }, // 20 ms
     });
     const destination = context.createMediaStreamDestination();
     node.connect(destination);

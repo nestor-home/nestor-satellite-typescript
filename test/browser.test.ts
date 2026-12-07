@@ -164,8 +164,8 @@ function marking() {
       this.heard += 1;
       return pcm.map(() => 7);
     },
-    played() {
-      this.voiced += 1;
+    played(pcm: Int16Array) {
+      this.voiced += pcm.length;
     },
   };
 }
@@ -201,7 +201,7 @@ describe("in a browser", () => {
     const node = GateNode.last as GateNode;
     const context = GateContext.last as GateContext;
     expect(context.inputs).toMatchObject([{ input: 0, connected: true }]); // the microphone feeds the worklet
-    node.post(new Int16Array(960).fill(1000));
+    node.post({ heard: new Int16Array(960).fill(1000) });
     expect(gate.heard).toBe(1);
     expect(node.posted).toEqual([new Int16Array(960).fill(7)]); // the gate's frame goes out, not the microphone's
     await voice.open({ capture: true, playback: true });
@@ -249,13 +249,11 @@ describe("in a browser", () => {
     await stop();
   });
 
-  it("plays the core's voice in the element, and the gate hears when it plays (W5)", async () => {
+  it("plays the core's voice in the element, and the gate hears it as it plays (W5)", async () => {
     browser();
     const voice = browserVoice({ element });
     const { gate, stop } = await listening(voice);
     const node = GateNode.last as GateNode;
-    node.post("played");
-    expect(gate.voiced).toBe(0); // nothing of the core's is played yet
     await voice.open({ capture: true, playback: true });
     const seen = events();
     const peer = await voice.createPeer(seen);
@@ -265,8 +263,8 @@ describe("in a browser", () => {
     expect(element.played).toBeGreaterThan(0);
     expect(seen.log).toEqual(["audio"]);
     expect((GateContext.last as GateContext).inputs).toContainEqual({ stream, input: 1, connected: true });
-    node.post("played");
-    expect(gate.voiced).toBe(1);
+    node.post({ played: new Int16Array(960).fill(3000) });
+    expect(gate.voiced).toBe(960); // the core's voice reaches the gate as it plays
     await peer.close();
     await voice.close();
     expect(element.srcObject).toBeNull();

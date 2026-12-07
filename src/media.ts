@@ -202,7 +202,7 @@ export class MediaSessions {
       if (voice !== undefined) {
         // A call that hears nothing fails where it can be seen, rather than connecting in silence.
         if (this.setup.gate?.hearing === false) throw new Error("the microphone is not open");
-        this.setup.gate?.call(true);
+        this.setup.gate?.use("call");
         await voice.open({ capture: true, playback: true });
       }
       signal.throwIfAborted();
@@ -218,7 +218,7 @@ export class MediaSessions {
       await peer?.close();
       if (voice !== undefined) {
         await voice.close().catch((error: unknown) => this.debug("the voice", error));
-        this.setup.gate?.call(false);
+        this.setup.gate?.use(null);
       }
       if (filming) await camera?.release().catch((error: unknown) => this.debug("the camera", error));
     }

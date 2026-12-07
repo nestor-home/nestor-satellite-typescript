@@ -742,7 +742,7 @@ export class Satellite {
         this.audioConnections += 1;
         backoff.reset();
         this.logger.info("audio connected");
-        if (needs.capture) this.gate?.connect(true);
+        if (needs.capture) this.gate?.use("assistant");
         const reason = await over;
         if (!stop.aborted) this.logger.warn(this.messages.format("audio-failed", { error: reason }));
       } catch (error) {
@@ -753,7 +753,7 @@ export class Satellite {
         }
         this.logger.warn(this.messages.format("audio-failed", { error: describe(error) }));
       } finally {
-        this.gate?.connect(false); // asleep without its audio (W4)
+        this.gate?.use(null); // asleep without its audio (W4)
         stop.removeEventListener("abort", linkEnded);
         await peer?.close();
         await voice.close().catch((error: unknown) => this.logger.debug(`closing the voice: ${describe(error)}`));

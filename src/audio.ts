@@ -30,8 +30,8 @@ export interface SessionDescription {
 export interface Gate {
   /** A frame heard (16-bit mono PCM, about 20 ms): the frame to send in its place. Returns at once. */
   pass(pcm: Int16Array, sampleRate: number): Int16Array;
-  /** The core's voice is being played, louder than silence (`VOICED_PEAK`): W5 counts from it. */
-  played(): void;
+  /** The core's audio, as it is played (16-bit mono PCM): W5 counts from its voice, louder than silence. */
+  played(pcm: Int16Array): void;
 }
 
 /** What the household allowed this device to do with its audio, for one connection. */

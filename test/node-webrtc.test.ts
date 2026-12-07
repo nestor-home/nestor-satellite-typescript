@@ -63,26 +63,25 @@ describe("in Node", () => {
     expect(elapsed).toBeGreaterThan(150); // 20 frames are 200 ms of audio: paced, not sent at once
   });
 
-  it("plays the core's audio in the sink, down-mixed and resampled, and tells the gate when its voice plays", async () => {
+  it("plays the core's audio in the sink, down-mixed and resampled, and hands the gate what it plays", async () => {
     const { wrtc, sinks } = scripted();
     const sink = new RecordingSink(16_000);
     const webrtc = nodeVoice({ wrtc, source: new SilenceSource(), sink });
-    let played = 0;
+    const played: Int16Array[] = [];
     const listening = new AbortController();
-    const heard = webrtc.listen({ pass: (pcm) => pcm, played: () => void played++ }, listening.signal);
+    const heard = webrtc.listen({ pass: (pcm) => pcm, played: (pcm) => void played.push(pcm) }, listening.signal);
     await webrtc.open({ capture: true, playback: true });
     const bridge = webrtc as unknown as { incoming(e: { track: W3cTrack }, onAudio: () => void): () => void };
     let arrived = 0;
     const stop = bridge.incoming({ track: { kind: "audio", stop: () => {} } }, () => arrived++);
-    sinks[0]?.ondata?.({ samples: new Int16Array(960).fill(100), sampleRate: 48_000, channelCount: 2 });
-    expect(played).toBe(0); // as quiet as silence: not the core's voice (W5)
     sinks[0]?.ondata?.({ samples: new Int16Array(960).fill(3000), sampleRate: 48_000, channelCount: 2 });
     stop();
     await webrtc.close();
     listening.abort();
     await heard;
-    expect([arrived, played]).toEqual([2, 1]);
-    expect(sink.samples).toBe(320);
+    expect(arrived).toBe(1);
+    expect(played).toEqual([new Int16Array(160).fill(3000)]); // what the sink plays (W5)
+    expect(sink.samples).toBe(160);
     expect(sinks[0]?.stopped).toBe(true);
   });
 

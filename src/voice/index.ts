@@ -10,11 +10,9 @@
 export {
   type AudioContextLike,
   type AudioElementLike,
-  type AudioNodeLike,
   type BrowserVoiceOptions,
   browserSpeech,
   browserVoice,
-  type GateContextLike,
   type SpeechSynthesisLike,
   webAudioSpeaker,
 } from "./browser.js";

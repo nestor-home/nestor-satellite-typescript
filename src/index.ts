@@ -113,7 +113,6 @@ export { SDK_NAME, SDK_VERSION } from "./version.js";
 export {
   type Detection,
   LISTEN_AFTER_MS,
-  VOICED_PEAK,
   type VoiceActivity,
   type WakeWord,
   type Waking,

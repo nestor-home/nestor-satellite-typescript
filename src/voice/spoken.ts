@@ -195,7 +195,7 @@ export class BundledVoice implements RecordedVoice {
     const done = this.play(steps, stop.signal).then(
       () => {},
       (error: unknown) => {
-        if (!stop.signal.aborted) this.logger.warn(`the bundled voice could not speak: ${describe(error)}`);
+        if (!stop.signal.aborted) this.logger.warn(this.messages.format("voice-failed", { error: describe(error) }));
       },
     );
     const current = { stop, done };

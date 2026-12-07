@@ -52,6 +52,11 @@ wake-not-allowed = Woken, but Nestor does not take this device's microphone: bac
 wake-in-call = Not woken: a call has the microphone.
 wake-no-microphone = Not woken: the microphone is not open.
 wake-no-audio = Not woken: the audio connection to Nestor is not up yet.
+detector-failed = { $detector ->
+    [word] The wake word
+   *[vad] The voice activity detection
+} failed on a frame, heard as nothing ({ $error }).
+voice-failed = The bundled voice could not speak ({ $error }).
 waking = { $state ->
     [awake] Listening.
    *[asleep] Asleep.
@@ -105,6 +110,11 @@ wake-not-allowed = Réveillé, mais Nestor ne prend pas le micro de cet appareil
 wake-in-call = Pas réveillé : un appel a le micro.
 wake-no-microphone = Pas réveillé : le micro n'est pas ouvert.
 wake-no-audio = Pas réveillé : la connexion audio avec Nestor n'est pas encore établie.
+detector-failed = { $detector ->
+    [word] Le mot de réveil
+   *[vad] La détection de la voix
+} a échoué sur une trame, comptée comme rien ({ $error }).
+voice-failed = La voix fournie n'a pas pu parler ({ $error }).
 waking = { $state ->
     [awake] J'écoute.
    *[asleep] Endormi.
@@ -152,4 +162,6 @@ export type MessageId =
   | "wake-in-call"
   | "wake-no-microphone"
   | "wake-no-audio"
+  | "detector-failed"
+  | "voice-failed"
   | "waking";

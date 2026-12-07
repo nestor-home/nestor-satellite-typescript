@@ -14,7 +14,6 @@ import type { Messages } from "../i18n.js";
 import { describe, type Logger, quietLogger } from "../log.js";
 import { BundledVoice, resample } from "../voice/spoken.js";
 import { type AudioBridge, W3cPeer, type W3cPeerConnectionConstructor, type W3cTrack } from "../voice/w3c.js";
-import { VOICED_PEAK } from "../wake.js";
 import { type AudioSink, type AudioSource, DiscardSink, SilenceSource } from "./audio.js";
 import { sinkSpeaker } from "./voice.js";
 
@@ -190,7 +189,7 @@ class NodeVoice implements Voice, AudioBridge {
       onAudio();
       if (sink === null) return;
       const pcm = toMono(data, sink.sampleRate);
-      if (this.gate !== null && voiced(pcm)) this.gate.played(); // W5
+      this.gate?.played(pcm); // W5
       sink.write(pcm);
     };
     return () => {
@@ -240,15 +239,6 @@ class Outbound implements AudioSource {
     this.waiting = null;
     waiting?.();
   }
-}
-
-/** Whether some sample is louder than silence. */
-function voiced(pcm: Int16Array): boolean {
-  for (let i = 0; i < pcm.length; i++) {
-    const sample = pcm[i] as number;
-    if (sample > VOICED_PEAK || sample < -VOICED_PEAK) return true;
-  }
-  return false;
 }
 
 /** `pending`'s value, or `null` once `signal` aborts first; nothing stays attached to the signal after. */
