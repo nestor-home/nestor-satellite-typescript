@@ -511,17 +511,20 @@ export class Satellite {
   }
 
   /**
-   * Woken with no audio to the core: linked to a core that does not take this microphone, it only
-   * logs it; otherwise Nestor cannot be reached, and the device says so with the bundled voice.
+   * Woken with no audio to the core. With no link at all, Nestor cannot be reached: the device says
+   * so with the bundled voice. Linked, it only logs why: the core does not take this microphone, or
+   * its audio is not connected yet.
    */
   private unreachable(): void {
     const welcome = this.connected ? this.welcome : null;
-    if (welcome !== null && !(welcome.voice && welcome.capabilities.has(AUDIO_CAPTURE))) {
+    if (welcome === null) {
+      this.logger.warn(this.messages.format("core-unreachable"));
+      if (this.recorded !== undefined && !this.recorded.speaking) this.recorded.say("core-unreachable-speech");
+    } else if (!(welcome.voice && welcome.capabilities.has(AUDIO_CAPTURE))) {
       this.logger.warn(this.messages.format("wake-not-allowed"));
-      return;
+    } else {
+      this.logger.warn(this.messages.format("wake-no-audio"));
     }
-    this.logger.warn(this.messages.format("core-unreachable"));
-    if (this.recorded !== undefined && !this.recorded.speaking) this.recorded.say("core-unreachable-speech");
   }
 
   private async token(signal: AbortSignal | undefined): Promise<string> {

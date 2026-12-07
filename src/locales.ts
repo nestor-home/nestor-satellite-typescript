@@ -51,6 +51,7 @@ core-unreachable = Woken, but Nestor cannot be reached: back to sleep.
 wake-not-allowed = Woken, but Nestor does not take this device's microphone: back to sleep.
 wake-in-call = Not woken: a call has the microphone.
 wake-no-microphone = Not woken: the microphone is not open.
+wake-no-audio = Not woken: the audio connection to Nestor is not up yet.
 waking = { $state ->
     [awake] Listening.
    *[asleep] Asleep.
@@ -103,6 +104,7 @@ core-unreachable = Réveillé, mais Nestor est injoignable : retour au sommeil.
 wake-not-allowed = Réveillé, mais Nestor ne prend pas le micro de cet appareil : retour au sommeil.
 wake-in-call = Pas réveillé : un appel a le micro.
 wake-no-microphone = Pas réveillé : le micro n'est pas ouvert.
+wake-no-audio = Pas réveillé : la connexion audio avec Nestor n'est pas encore établie.
 waking = { $state ->
     [awake] J'écoute.
    *[asleep] Endormi.
@@ -149,4 +151,5 @@ export type MessageId =
   | "wake-not-allowed"
   | "wake-in-call"
   | "wake-no-microphone"
+  | "wake-no-audio"
   | "waking";

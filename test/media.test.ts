@@ -72,10 +72,14 @@ async function start(options: Given = {}): Promise<Running> {
   return { core, camera, voice, shown, warnings, satellite };
 }
 
-async function welcomed(running: Running, allowed: string[], voice = true): Promise<CoreLink> {
+async function welcomed(running: Running, allowed: string[], voice = true, heard = true): Promise<CoreLink> {
   const link = await running.core.links.next();
   link.welcome(allowed, "entree", voice);
   await until(() => running.satellite.connected);
+  if (heard && running.satellite.manifest.has(AUDIO_CAPTURE)) {
+    await until(() => running.voice.gate !== null);
+    running.voice.hear(new Int16Array(320)); // the microphone is open
+  }
   return link;
 }
 
@@ -254,6 +258,15 @@ describe("media sessions", () => {
     await until(() => satellite.audioConnections === 2);
     expect(voice.hear(new Int16Array(320).fill(1200))?.[0]).toBe(0); // asleep again: silence to the assistant
     expect(satellite.wake()).toBe(true);
+  });
+
+  it("refuse a call while the microphone is not heard, rather than connect in silence", async () => {
+    const running = await start({ camera: undefined });
+    const link = await welcomed(running, CALL, true, false);
+    running.core.opened.add("call");
+    open(link, "call", { video: false, audio: true });
+    await until(() => running.warnings.some((line) => line.includes("the microphone is not open")));
+    expect(running.core.mediaOffers).toEqual([]);
   });
 
   it("carry the voice's microphone and speaker with the camera's video in a call that films", async () => {

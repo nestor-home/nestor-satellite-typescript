@@ -94,6 +94,7 @@ class NestorGate extends AudioWorkletProcessor {
     super();
     const { frame, peak } = options.processorOptions;
     this.peak = peak;
+    this.size = frame;
     this.frame = new Int16Array(frame);
     this.at = 0;
     this.queue = [new Int16Array(frame)];
@@ -115,9 +116,9 @@ class NestorGate extends AudioWorkletProcessor {
     if (heard) {
       for (let i = 0; i < heard.length; i++) {
         this.frame[this.at++] = Math.max(-32768, Math.min(32767, Math.round(heard[i] * 32768)));
-        if (this.at === this.frame.length) {
-          this.port.postMessage(this.frame, [this.frame.buffer]);
-          this.frame = new Int16Array(this.frame.length);
+        if (this.at === this.size) {
+          this.port.postMessage(this.frame, [this.frame.buffer]); // handed over: a fresh one follows
+          this.frame = new Int16Array(this.size);
           this.at = 0;
         }
       }
@@ -173,6 +174,8 @@ class BrowserVoice implements Voice, AudioBridge {
   /** Built for the first that needs it (the microphone, or a connection that sends): silence until heard. */
   private graph: Promise<GateGraph> | null = null;
   private listening = false;
+  /** Connections waiting for the graph: it stays while they do. */
+  private opening = 0;
   private sending: GateGraph | null = null;
   private element: AudioElementLike | null = null;
   private playing = false;
@@ -236,7 +239,14 @@ class BrowserVoice implements Voice, AudioBridge {
     this.playing = needs.playback && this.playback;
     if (this.playing) this.element = this.options.element ?? (media.Audio ? new media.Audio() : null);
     // What the gate passes: silence until the microphone is heard.
-    this.sending = needs.capture && this.capture ? await this.built() : null;
+    this.sending = null;
+    if (!needs.capture || !this.capture) return;
+    this.opening += 1;
+    try {
+      this.sending = await this.built();
+    } finally {
+      this.opening -= 1;
+    }
   }
 
   createPeer(events: PeerEvents): Peer {
@@ -290,7 +300,7 @@ class BrowserVoice implements Voice, AudioBridge {
   /** Close Web Audio once neither the microphone nor a connection needs it. */
   private async release(): Promise<void> {
     const graph = this.graph;
-    if (graph === null || this.listening || this.sending !== null) return;
+    if (graph === null || this.listening || this.opening > 0 || this.sending !== null) return;
     this.graph = null;
     await (await graph.catch(() => null))?.context.close().catch(() => {});
   }

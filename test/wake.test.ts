@@ -1,30 +1,67 @@
-/** The gate's own clock (W5), which the satellite's tests cannot wait out. The cycle itself is in `satellite.test.ts`. */
+/**
+ * The gate on its own: its clock (W5), which the satellite's tests cannot wait out, and a driver's detector that
+ * fails. The cycle itself is in `satellite.test.ts`.
+ */
 
 import { expect, it } from "vitest";
-import { Messages, quietLogger } from "../src/index.js";
+import { type Logger, Messages, quietLogger, type WakeWord } from "../src/index.js";
 import { LISTEN_AFTER_MS, WakeGate } from "../src/wake.js";
 import type { SatelliteMessage } from "../src/wire.js";
 
-it("listens when asked within 3 s of the core's voice, and not a moment later (W5)", () => {
-  let now = 0;
+function gate(options: { word?: WakeWord; logger?: Logger; now?: () => number } = {}) {
   const sent: SatelliteMessage[] = [];
-  const gate = new WakeGate({
+  const made = new WakeGate({
     send: (_capability, message) => sent.push(message) > 0,
     changed: () => {},
     unreachable: () => {},
     messages: new Messages("en"),
-    logger: quietLogger,
-    now: () => now,
+    logger: options.logger ?? quietLogger,
+    word: options.word,
+    ...(options.now === undefined ? {} : { now: options.now }),
   });
-  gate.pass(new Int16Array(320), 16_000);
-  gate.connect(true);
-  gate.played();
+  made.pass(new Int16Array(320), 16_000);
+  made.connect(true);
+  return { gate: made, sent };
+}
+
+it("hears nothing from a wake word that fails or says what the protocol cannot carry, and logs it", () => {
+  const warn: string[] = [];
+  const answers: (() => ReturnType<WakeWord["hear"]>)[] = [
+    () => {
+      throw new Error("the model crashed");
+    },
+    () => ({ word: "Nestor", score: 1.3 }),
+    () => ({ word: "Nestor", score: 0.9 }),
+  ];
+  const word = { hear: () => (answers.shift() as () => ReturnType<WakeWord["hear"]>)() };
+  const { gate: listening, sent } = gate({ word, logger: { ...quietLogger, warn: (line) => warn.push(line) } });
+  // the first frame was heard by gate(): the crash
+  expect(listening.pass(new Int16Array(320), 16_000)).toEqual(new Int16Array(320)); // a score of 1.3
+  expect([listening.state, sent]).toEqual(["asleep", []]);
+  expect(warn).toHaveLength(2);
+  listening.pass(new Int16Array(320), 16_000); // a word it can say
+  expect(listening.state).toBe("awake");
+});
+
+it("does not count the voice of a call as the core's (W5)", () => {
+  const { gate: listening, sent } = gate();
+  listening.call(true);
+  listening.played();
+  listening.call(false);
+  listening.handle({ type: "intent.listen" });
+  expect([listening.state, sent]).toEqual(["asleep", []]);
+});
+
+it("listens when asked within 3 s of the core's voice, and not a moment later (W5)", () => {
+  let now = 0;
+  const { gate: listening, sent } = gate({ now: () => now });
+  listening.played();
   now = LISTEN_AFTER_MS + 1;
-  gate.handle({ type: "intent.listen" });
-  expect([gate.state, sent]).toEqual(["asleep", []]);
-  gate.played();
+  listening.handle({ type: "intent.listen" });
+  expect([listening.state, sent]).toEqual(["asleep", []]);
+  listening.played();
   now += LISTEN_AFTER_MS;
-  gate.handle({ type: "intent.listen" });
-  expect(gate.state).toBe("awake");
+  listening.handle({ type: "intent.listen" });
+  expect(listening.state).toBe("awake");
   expect(sent.map((m) => m.payload)).toEqual([{ by: "listen" }]);
 });

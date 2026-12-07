@@ -23,7 +23,7 @@
 
 import type { Gate } from "./audio.js";
 import type { Messages } from "./i18n.js";
-import type { Logger } from "./log.js";
+import { describe, type Logger } from "./log.js";
 import { AUDIO_CAPTURE, SPEECH_ACTIVITY } from "./protocol.js";
 import { type SatelliteMessage, speechActivity, type WakeIntent, wake, wakeCancelled } from "./wire.js";
 
@@ -176,7 +176,7 @@ export class WakeGate implements Gate {
     if (sampleRate !== this.rate) this.tune(sampleRate);
     this.hearing = true;
     if (this.calling) return pcm; // the call has the microphone: nothing is listened to for waking
-    const speech = this.vad === undefined ? null : this.vad.speech(pcm, sampleRate);
+    const speech = this.vad === undefined ? null : this.detect("vad", () => this.vad?.speech(pcm, sampleRate) ?? null);
     const heard: Heard = { pcm, speech };
     if (this.state === "awake") {
       this.pending.keep(heard, this.onset);
@@ -192,8 +192,10 @@ export class WakeGate implements Gate {
     }
     if (this.word !== undefined) this.ring.keep(heard, this.onset); // only a word sends what came before it
     if (speech !== null) this.activity(speech, pcm.length);
-    const found = this.word?.hear(pcm, sampleRate) ?? null;
-    if (found !== null) this.rise(wake("word", found.word, found.score), [...this.ring.items]);
+    const found =
+      this.word === undefined ? null : this.detect("wake word", () => this.word?.hear(pcm, sampleRate) ?? null);
+    const said = found === null ? null : this.detect("wake word", () => wake("word", found.word, found.score));
+    if (said !== null) this.rise(said, [...this.ring.items]);
     // Woken by this very frame, the backlog starts with what followed the word: still silence now.
     return this.silent(pcm.length); // W1
   }
@@ -222,6 +224,7 @@ export class WakeGate implements Gate {
   call(on: boolean): void {
     if (on) this.sleep();
     this.calling = on;
+    this.playedAt = null; // a call's voice is a person's, not the core's (W5)
     this.forget(); // nothing heard before or during the call carries over to the next wake
   }
 
@@ -262,6 +265,16 @@ export class WakeGate implements Gate {
       this.options.send(AUDIO_CAPTURE, wake("listen"))
     ) {
       this.set("awake");
+    }
+  }
+
+  /** What a driver's detector made of a frame; one that fails (or says something off-contract) is logged and heard as nothing. */
+  private detect<T>(what: string, run: () => T): T | null {
+    try {
+      return run();
+    } catch (error) {
+      this.options.logger.warn(`the ${what} failed: ${describe(error)}`);
+      return null;
     }
   }
 

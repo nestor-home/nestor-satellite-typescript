@@ -15,7 +15,7 @@ import { describe, type Logger, quietLogger } from "../log.js";
 import { BundledVoice, resample } from "../voice/spoken.js";
 import { type AudioBridge, W3cPeer, type W3cPeerConnectionConstructor, type W3cTrack } from "../voice/w3c.js";
 import { VOICED_PEAK } from "../wake.js";
-import { type AudioSink, type AudioSource, DiscardSink, FRAME_MS, SilenceSource } from "./audio.js";
+import { type AudioSink, type AudioSource, DiscardSink, SilenceSource } from "./audio.js";
 import { sinkSpeaker } from "./voice.js";
 
 /** 10 ms of audio, what `RTCAudioSource.onData` takes. */
@@ -79,6 +79,8 @@ class NodeVoice implements Voice, AudioBridge {
   /** Where what the gate passes goes, while a connection sends it. */
   private outbound: Outbound | null = null;
   private sinkStarted: Promise<void> | null = null;
+  /** The bundled voice, which plays on the sink too: a connection that ends does not cut it off. */
+  private bundled: BundledVoice | null = null;
   private playing = false;
   private track: W3cTrack | null = null;
   private pumping: Promise<void> | null = null;
@@ -100,7 +102,8 @@ class NodeVoice implements Voice, AudioBridge {
       await this.startSink();
       return speaker.load(path);
     };
-    return new BundledVoice({ ...speaker, load }, messages, { logger });
+    this.bundled = new BundledVoice({ ...speaker, load }, messages, { logger });
+    return this.bundled;
   }
 
   async listen(gate: Gate, signal: AbortSignal): Promise<void> {
@@ -159,7 +162,7 @@ class NodeVoice implements Voice, AudioBridge {
     this.outbound = null;
     await this.pumping;
     this.pumping = null;
-    if (this.sinkStarted !== null) {
+    if (this.sinkStarted !== null && !this.bundled?.speaking) {
       this.sinkStarted = null;
       await this.options.sink?.close?.();
     }
@@ -197,10 +200,7 @@ class NodeVoice implements Voice, AudioBridge {
   }
 }
 
-/**
- * What the gate passes, to a connection: in order, silence for a frame that is late (the microphone not
- * heard yet, or stalled), the oldest dropped past 100 ms waiting so that the voice never lags behind.
- */
+/** What the gate passes, to a connection: in order, as the microphone delivers it, the oldest dropped past a second waiting. */
 class Outbound implements AudioSource {
   private readonly queue: Int16Array[] = [];
   private queued = 0;
@@ -212,24 +212,20 @@ class Outbound implements AudioSource {
   push(pcm: Int16Array): void {
     this.queue.push(pcm);
     this.queued += pcm.length;
-    while (this.queued > this.sampleRate / 10 && this.queue.length > 1) {
+    while (this.queued > this.sampleRate && this.queue.length > 1) {
       this.queued -= this.queue.shift()?.length ?? 0;
     }
     this.wake();
   }
 
+  /** The next frame; once ended, nothing more (an empty frame, at once). */
   async read(): Promise<Int16Array> {
-    if (this.queue.length === 0 && !this.ended) {
+    while (this.queue.length === 0 && !this.ended) {
       await new Promise<void>((resolve) => {
-        const late = setTimeout(resolve, 2 * FRAME_MS);
-        this.waiting = () => {
-          clearTimeout(late);
-          resolve();
-        };
+        this.waiting = resolve;
       });
     }
-    const pcm = this.queue.shift();
-    if (pcm === undefined) return new Int16Array((this.sampleRate * FRAME_MS) / 1000);
+    const pcm = this.queue.shift() ?? new Int16Array(0);
     this.queued -= pcm.length;
     return pcm;
   }

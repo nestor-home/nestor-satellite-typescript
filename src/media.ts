@@ -200,6 +200,8 @@ export class MediaSessions {
       }
       signal.throwIfAborted();
       if (voice !== undefined) {
+        // A call that hears nothing fails where it can be seen, rather than connecting in silence.
+        if (this.setup.gate?.hearing === false) throw new Error("the microphone is not open");
         this.setup.gate?.call(true);
         await voice.open({ capture: true, playback: true });
       }
