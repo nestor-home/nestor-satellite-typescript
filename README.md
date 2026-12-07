@@ -54,7 +54,7 @@ const satellite = new Satellite({
   body: { waking: (state) => (talk.dataset.waking = state) }, // asleep or awake: show that it listens
 });
 start.onclick = () => satellite.run(); // a click: browsers only play sound after a gesture
-talk.onpointerdown = () => satellite.cancel() || satellite.wake(); // hold or tap to talk, tap to cut off
+talk.onpointerdown = () => satellite.cancel() || satellite.wake(); // tap to talk, tap again to cut off
 ```
 
 The microphone goes to Nestor only while the device is awake; asleep, it sends silence. Something

@@ -112,8 +112,8 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
 12. **Waking keeps W1 to W6 in the SDK** (`wake.ts`): asleep, only silence goes out; awake from the
     word or `wake()` until `intent.sleep`, `cancel()` or the loss of the link or the audio;
     `intent.listen` only right after the core's voice played. Every voice sends what the gate
-    returns, never the microphone itself. There is no continuous microphone, and a driver cannot
-    bypass the gate. No wake word engine nor voice activity detector is bundled: none runs in both
+    returns, never the microphone itself: nothing of the room reaches the core while asleep, and a
+    driver cannot bypass the gate. No wake word engine nor voice activity detector is bundled: none runs in both
     browsers and Node under a permissive licence without a heavy native or WebAssembly runtime
     (openWakeWord's word models are CC BY-NC-SA; microWakeWord needs TensorFlow Lite; sherpa-onnx
     and Silero through onnxruntime weigh tens of MB). Drivers plug their own `WakeWord` and `VoiceActivity`.

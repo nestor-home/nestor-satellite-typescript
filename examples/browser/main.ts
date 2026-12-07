@@ -2,7 +2,7 @@
 
 /**
  * A browser tab as a Nestor satellite: it writes with the assistant, and talks aloud too when asked
- * (microphone and speaker): asleep, nothing of the room goes out; holding or tapping the talk button
+ * (microphone and speaker): asleep, nothing of the room goes out; tapping the talk button
  * (or the space bar) wakes it until Nestor answers, a tap while it listens cuts it off. The device code is on screen (and said with the bundled voice, if
  * asked), an enrollment code can be typed in the page, scanned with the camera (if asked) or passed
  * in the address; intents are logged.
@@ -111,7 +111,7 @@ async function start({ room, id, enrollment, voice, speak, qr, camera }: Start):
       // Asleep or awake: the talk button shows whether the microphone goes to Nestor.
       waking: (state) => {
         talk.dataset.waking = state;
-        talk.textContent = state === "awake" ? "Listening: tap to stop" : "Asleep: hold or tap to talk";
+        talk.textContent = state === "awake" ? "Listening: tap to stop" : "Asleep: tap to talk";
         log(`waking ${state}`);
       },
       connected: (up) => {
