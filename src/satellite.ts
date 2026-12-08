@@ -53,16 +53,7 @@ import { Messages } from "./i18n.js";
 import { LINK_CLOSE, linkUrl, OPEN, platformWebSocket, type WebSocketConstructor } from "./link.js";
 import { describe, type Logger, quietLogger } from "./log.js";
 import type { Camera, MediaIndicator, MediaSessions } from "./media.js";
-import {
-  Backoff,
-  type EnrollOutcome,
-  type Fetch,
-  HttpError,
-  Pairing,
-  PairingError,
-  type PairingOutputs,
-  sleep,
-} from "./pairing.js";
+import { type EnrollOutcome, type Fetch, HttpError, Pairing, PairingError, type PairingOutputs } from "./pairing.js";
 import {
   AUDIO_CAPTURE,
   AUDIO_PLAYBACK,
@@ -81,6 +72,7 @@ import {
   UPDATE,
   VIDEO_CAPTURE,
 } from "./protocol.js";
+import { Backoff, sleep } from "./time.js";
 import type { TokenStore } from "./tokens.js";
 import { SoftwareUpdates, UPDATE_CHECK_MS, type Updater } from "./update.js";
 import { type VoiceActivity, WakeGate, type WakeWord, type Waking } from "./wake.js";

@@ -16,6 +16,7 @@
 import type { RecordedSentence, RecordedVoice } from "../audio.js";
 import { Messages } from "../i18n.js";
 import { describe, type Logger, quietLogger } from "../log.js";
+import { sleep } from "../time.js";
 
 /** Where the SDK plays what it says itself: the device's speaker, and the bundled clips. */
 export interface Speaker {
@@ -133,21 +134,7 @@ export interface Clock {
   sleep(ms: number, signal: AbortSignal): Promise<void>;
 }
 
-const realClock: Clock = {
-  now: () => performance.now(),
-  sleep: (ms, signal) =>
-    new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        signal.removeEventListener("abort", aborted);
-        resolve();
-      }, ms);
-      const aborted = () => {
-        clearTimeout(timer);
-        reject(signal.reason);
-      };
-      signal.addEventListener("abort", aborted, { once: true });
-    }),
-};
+const realClock: Clock = { now: () => performance.now(), sleep };
 
 export interface BundledVoiceOptions {
   readonly logger?: Logger;
