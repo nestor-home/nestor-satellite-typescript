@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.8.0](https://github.com/nestor-home/nestor-satellite-typescript/compare/v0.7.0...v0.8.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* wake the microphone on a word or a person's action, sleep when the core says so ([#84](https://github.com/nestor-home/nestor-satellite-typescript/issues/84))
+
+### Features
+
+* wake the microphone on a word or a person's action, sleep when the core says so ([#84](https://github.com/nestor-home/nestor-satellite-typescript/issues/84)) ([b29fae1](https://github.com/nestor-home/nestor-satellite-typescript/commit/b29fae160e73a441aac9db22c454b876fb2c731f))
+
 ## [0.7.0](https://github.com/nestor-home/nestor-satellite-typescript/compare/v0.6.0...v0.7.0) (2026-11-16)
 
 
