@@ -3,10 +3,13 @@
  * (https://github.com/k2-fsa/sherpa-onnx, Apache-2.0) in its WebAssembly build for Node, the `sherpa-onnx` npm
  * package (an optional peer dependency, about 16 MB, no native build), loaded on the first word.
  *
- *     const satellite = new Satellite({ voice, wakeWord: keywordWakeWord(), word: "Nestor", … });
+ *     const satellite = new Satellite({ voice, wakeWord: keywordWakeWord(), listenFor: { word: "Nestor" }, … });
  *
- * Any word the model can spell works at once, with no training: it is spelled in the model's pieces
- * (`tokens.txt`), longest piece first, accents dropped. The model is a keyword spotting folder (an encoder, a
+ * This is keyword spotting, not transcription: the word and each of its variants are spelled in the model's pieces
+ * (`tokens.txt`: accents dropped, upper case, longest piece first), and the transducer's decoder searches the sound
+ * for those sequences only, each with a boosting score and a trigger threshold. So any word the model can spell works
+ * at once, with no training, and nothing else is ever recognised. The sensitivity sets both (`keywordTuning`, the
+ * same formula in every Nestor SDK). The model is a keyword spotting folder (an encoder, a
  * decoder and a joiner in ONNX, and `tokens.txt`); by default the English GigaSpeech one
  * (`sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01`, Apache-2.0, 17.6 MB), downloaded once from
  * sherpa-onnx's releases, its SHA-256 checked, and kept in the cache folder. A dedicated model trained for the
@@ -23,7 +26,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, type Logger, quietLogger } from "../log.js";
-import type { Detection, WakeWord } from "../wake.js";
+import type { Detection, WakeWord, WakeWordRequest } from "../wake.js";
 
 /** The model used when none is given: English, from sherpa-onnx's releases. */
 export const DEFAULT_KEYWORDS_MODEL = {
@@ -33,8 +36,23 @@ export const DEFAULT_KEYWORDS_MODEL = {
   size: 17_626_723,
 } as const;
 
-/** sherpa-onnx's default: how sure each piece of the word must be, from 0 to 1. */
-const THRESHOLD = 0.25;
+/**
+ * The sherpa-onnx settings of a keyword for a sensitivity from 0 to 1, the same in every Nestor SDK:
+ *
+ *     boost     = 0.5 + sensitivity          (0.5 to 1.5)
+ *     threshold = 0.45 - 0.4 * sensitivity  (0.45 to 0.05)
+ *
+ * `boost` is the boosting score each piece of the keyword gets in the decoder's search (higher: found more easily),
+ * `threshold` how sure the model must be of each piece (lower: triggers more easily). At 0.5 both are sherpa-onnx's
+ * defaults (1.0 and 0.25). They are written with three decimals on each keyword's line.
+ */
+export function keywordTuning(sensitivity: number): { readonly boost: number; readonly threshold: number } {
+  if (!Number.isFinite(sensitivity) || sensitivity < 0 || sensitivity > 1) {
+    throw new RangeError(`a sensitivity is between 0 and 1, not ${sensitivity}`);
+  }
+  return { boost: 0.5 + sensitivity, threshold: 0.45 - 0.4 * sensitivity };
+}
+
 /** How the model marks the start of a word. */
 const WORD_START = "▁";
 const SHERPA = "sherpa-onnx";
@@ -63,8 +81,6 @@ export interface KeywordWakeWordOptions {
   readonly folder?: string;
   /** Where the default model is kept: `$XDG_CACHE_HOME/nestor-satellite` (`~/.cache/nestor-satellite`) by default. */
   readonly cache?: string;
-  /** How sure each piece of the word must be, from 0 to 1 (0.25); also the score sent with a wake. */
-  readonly threshold?: number;
   /** The `sherpa-onnx` package (default: `import("sherpa-onnx")`). */
   readonly sherpa?: () => Promise<SherpaOnnx>;
   readonly fetch?: typeof fetch;
@@ -94,20 +110,21 @@ export async function loadSherpa(): Promise<SherpaOnnx> {
 export class KeywordWakeWord implements WakeWord {
   /** sherpa-onnx spots a word about 0.3 s after its end (0.32 s for "hey jarvis", in the Rust SDK's measure). */
   readonly delayMs = 400;
-  private readonly threshold: number;
   private readonly logger: Logger;
   private sherpa: Promise<SherpaOnnx> | null = null;
   private folder: Promise<string> | null = null;
-  private spotter: { word: string; kws: KeywordSpotter; stream: KeywordStream } | null = null;
+  private spotter: { word: string; score: number; kws: KeywordSpotter; stream: KeywordStream } | null = null;
   /** The frame in floats, kept from one frame to the next. */
   private samples = new Float32Array(0);
 
   constructor(private readonly options: KeywordWakeWordOptions = {}) {
-    this.threshold = options.threshold ?? THRESHOLD;
     this.logger = options.logger ?? quietLogger;
   }
 
-  async listen(word: string): Promise<"keywords"> {
+  /** Spot `request.word` and its variants from now on; rejects when the word cannot be spelled, and keeps its word. */
+  async listen(request: WakeWordRequest): Promise<"keywords"> {
+    const { word, variants, sensitivity } = request;
+    const { boost, threshold } = keywordTuning(sensitivity);
     this.sherpa ??= (this.options.sherpa ?? loadSherpa)();
     this.folder ??= this.options.folder === undefined ? this.download() : Promise.resolve(this.options.folder);
     const [sherpa, folder] = await Promise.all([this.sherpa, this.folder]).catch((error: unknown) => {
@@ -115,7 +132,18 @@ export class KeywordWakeWord implements WakeWord {
       throw error;
     });
     const tokens = join(folder, "tokens.txt");
-    const keyword = `${spell(word, await readFile(tokens, "utf8"))} @${word.trim().replace(/\s+/g, "_")}`;
+    const known = vocabulary(await readFile(tokens, "utf8"));
+    const spellings = new Set([spell(word, known)]);
+    for (const variant of variants) {
+      try {
+        spellings.add(spell(variant, known));
+      } catch (error) {
+        this.logger.warn(`the wake word variant "${variant}" is left out: ${describe(error)}`);
+      }
+    }
+    const label = `@${word.trim().replace(/\s+/g, "_")}`;
+    const tuning = `:${boost.toFixed(3)} #${threshold.toFixed(3)} ${label}`;
+    const keyword = [...spellings].map((pieces) => `${pieces} ${tuning}`).join("\n");
     const files = await readdir(folder);
     const kws = sherpa.createKws({
       featConfig: { sampleRate: 16_000, featureDim: 80 },
@@ -130,12 +158,13 @@ export class KeywordWakeWord implements WakeWord {
         debug: 0,
       },
       keywords: "",
-      keywordsThreshold: this.threshold,
+      keywordsScore: boost,
+      keywordsThreshold: threshold,
       keywordsBuf: keyword,
       keywordsBufSize: Buffer.byteLength(keyword),
     });
     this.close();
-    this.spotter = { word, kws, stream: kws.createStream() };
+    this.spotter = { word, score: threshold, kws, stream: kws.createStream() };
     return "keywords";
   }
 
@@ -150,7 +179,7 @@ export class KeywordWakeWord implements WakeWord {
       spotter.kws.decode(spotter.stream);
       if (spotter.kws.getResult(spotter.stream).keyword !== "") {
         spotter.kws.reset(spotter.stream);
-        found = { word: spotter.word, score: this.threshold };
+        found = { word: spotter.word, score: spotter.score };
       }
     }
     return found;
@@ -197,12 +226,16 @@ export class KeywordWakeWord implements WakeWord {
   }
 }
 
+/** The pieces of a model's `tokens.txt`: one piece and its id a line. */
+function vocabulary(tokens: string): ReadonlySet<string> {
+  return new Set(tokens.split("\n").map((line) => line.split(/\s+/)[0] ?? ""));
+}
+
 /**
- * `word` in the model's pieces (`tokens.txt`: one piece and its id a line), each word marked as one, cut longest
- * piece first, accents dropped: "Hey Jarvis" is `▁HE Y ▁JA R VI S` for the GigaSpeech model.
+ * `word` in the model's pieces, each word marked as one, cut longest piece first, accents dropped (NFD, combining
+ * marks removed), upper case: "Hey Jarvis" is `▁HE Y ▁JA R VI S` for the GigaSpeech model.
  */
-function spell(word: string, vocabulary: string): string {
-  const known = new Set(vocabulary.split("\n").map((line) => line.split(/\s+/)[0]));
+function spell(word: string, known: ReadonlySet<string>): string {
   const plain = word.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase().trim();
   const pieces: string[] = [];
   for (const part of plain.split(/\s+/)) {

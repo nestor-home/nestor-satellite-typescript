@@ -37,6 +37,12 @@ export const MAX_SNAPSHOT = 4_000_000;
 export const MAX_SESSION_S = 3600;
 /** `observation.wake`: a wake word holds 1 to 64 characters. */
 export const MAX_WAKE_WORD = 64;
+/** `welcome.wake` and `intent.wake_word`: at most 10 other spellings of the word, each 1 to 64 characters. */
+export const MAX_WAKE_VARIANTS = 10;
+/** The sensitivity when nothing else says: the engine's own balance between false wakes and misses. */
+export const DEFAULT_WAKE_SENSITIVITY = 0.5;
+/** A dedicated model's format: free text, lower case (`livekit-v2`, `openwakeword`, a custom one). */
+export const WAKE_MODEL_FORMAT = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i;
 
 export interface Envelope<Type extends string, Payload> {
@@ -239,23 +245,27 @@ export interface Welcome {
   readonly wake: WakeSetting | null;
 }
 
-/** The formats of a dedicated wake word model. */
-export const WAKE_MODEL_FORMATS = ["openwakeword"] as const;
-export type WakeModelFormat = (typeof WAKE_MODEL_FORMATS)[number];
-
 /** A model trained for the household's word, fetched from the core by its SHA-256. */
 export interface WakeModel {
   /** 64 lowercase hex characters. */
   readonly sha256: string;
   /** Bytes. */
   readonly size: number;
-  readonly format: WakeModelFormat;
+  /** What kind of model it is (`WAKE_MODEL_FORMAT`): an engine registered for it loads it. */
+  readonly format: string;
 }
 
-/** The household's one wake word, and the model trained for it if there is one. */
+/**
+ * The household's one wake word: its written variants, how easily it wakes, and the model trained for it if there
+ * is one.
+ */
 export interface WakeSetting {
   /** As people say it: 1 to 64 characters. */
   readonly word: string;
+  /** Other spellings that should wake it too ("Ritchie", "Richi"): up to 10, each 1 to 64 characters, unique. */
+  readonly variants: readonly string[];
+  /** From 0 to 1: higher wakes more easily (fewer misses, more false wakes); 0.5 by default. */
+  readonly sensitivity: number;
   readonly model: WakeModel | null;
 }
 
@@ -460,9 +470,16 @@ function read(type: string, payload: Record<string, unknown>): CoreMessage | nul
 
 function wakeSetting(value: unknown, where: string): WakeSetting {
   const setting = record(value, where);
-  exactKeys(setting, ["word", "model"], ["word", "model"], where);
+  const keys = ["word", "variants", "sensitivity", "model"];
+  exactKeys(setting, keys, keys, where);
   const word = wakeWordText(setting.word, `${where}.word`);
-  if (setting.model === null) return { word, model: null };
+  const { variants } = setting;
+  if (!isStrings(variants) || variants.length > MAX_WAKE_VARIANTS || new Set(variants).size !== variants.length) {
+    throw new ProtocolError(`${where}.variants: up to ${MAX_WAKE_VARIANTS} different strings`);
+  }
+  for (const [i, variant] of variants.entries()) wakeWordText(variant, `${where}.variants[${i}]`);
+  const sensitivity = unit(setting.sensitivity, `${where}.sensitivity`);
+  if (setting.model === null) return { word, variants, sensitivity, model: null };
   const model = record(setting.model, `${where}.model`);
   exactKeys(model, ["sha256", "size", "format"], ["sha256", "size", "format"], `${where}.model`);
   const { sha256, size } = model;
@@ -472,7 +489,11 @@ function wakeSetting(value: unknown, where: string): WakeSetting {
   if (typeof size !== "number" || !Number.isInteger(size) || size < 1) {
     throw new ProtocolError(`${where}.model.size must be a positive integer`);
   }
-  return { word, model: { sha256, size, format: member(WAKE_MODEL_FORMATS, model.format, `${where}.model.format`) } };
+  const { format } = model;
+  if (typeof format !== "string" || !WAKE_MODEL_FORMAT.test(format)) {
+    throw new ProtocolError(`${where}.model.format must match ${WAKE_MODEL_FORMAT.source}`);
+  }
+  return { word, variants, sensitivity, model: { sha256, size, format } };
 }
 
 function session(value: unknown, where: string): string {

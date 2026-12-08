@@ -36,7 +36,7 @@ src/              the core: runs anywhere, imports no platform API and no WebRTC
 │                 gate, WebRTC audio offered once welcomed with audio allowed and `welcome.voice`;
 │                 VoiceHold, the voice that steps aside during a call
 ├── wake.ts       WakeGate: rules W1 to W6 of waking, between the microphone and the audio connection;
-│                 WakeWord and VoiceActivity ports, Waking (what the body shows)
+│                 WakeWord and VoiceActivity ports, wakeWords (engines by model format), Waking
 ├── media.ts      Camera port, MediaSessions: rules M1 to M6 of watching and calling (loaded once welcomed,
 │                 only by a device with a camera or a voice)
 ├── satellite.ts  Satellite: pairing, the link (hello/welcome, reconnection), text, observations, audio, the
@@ -118,9 +118,12 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     the word or `wake()` until `intent.sleep`, `cancel()` or the loss of the link or the audio;
     `intent.listen` only right after the core's voice played. Every voice sends what the gate
     returns, never the microphone itself: nothing of the room reaches the core while asleep, and a
-    driver cannot bypass the gate. The engine listens for the household's word as the core last gave it,
-    with its model only once its SHA-256 matches, and `observation.wake_word` says how, truthfully
-    (`none` without an engine). The only engine bundled is `keywordWakeWord` (Node, sherpa-onnx
+    driver cannot bypass the gate. The engine listens for the household's word, its variants and its
+    sensitivity as the core last gave them, with its model only when an engine is registered for its
+    format (`wakeWords`) and once its SHA-256 matches, and `observation.wake_word` says how, truthfully
+    (`none` without an engine). The sensitivity maps to sherpa-onnx's boost and threshold by
+    `keywordTuning`, the formula every Nestor SDK shares: change it in all of them or none. The only
+    engine bundled is `keywordWakeWord` (Node, sherpa-onnx
     WebAssembly, Apache-2.0, about 16 MB): npm has no sherpa-onnx build for browsers, and no permissive
     voice activity detector runs in both without a heavy runtime (Silero through onnxruntime weighs tens of
     MB). Drivers plug their own `WakeWord` and `VoiceActivity`.

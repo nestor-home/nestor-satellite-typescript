@@ -65,16 +65,34 @@ may keep listening right after a question it asked aloud. A device with no trigg
 microphone otherwise. Woken while Nestor cannot be reached, a device with a speaker says so in the
 bundled voice. See [Waking](https://nestorhome.dev/docs/satellites/protocol/) in the protocol.
 
-A household has one wake word, set in Nestor. The SDK hands it to the engine whenever Nestor gives or
-changes it, and tells Nestor how the device listens for it (by keywords, with a model trained for the
-word, or not at all). When the household has such a model and the engine can load its format
-(`WakeWord.models`), the SDK fetches it from Nestor and checks its SHA-256 first; otherwise the engine
-listens by keywords and Nestor is told why. `word` is the word listened for until Nestor gives its own.
+A household has one wake word, set in Nestor, with its written variants (other spellings that should
+wake it too) and a sensitivity from 0 to 1 (higher: fewer misses, more false wakes). The SDK hands all
+three to the engine whenever Nestor gives or changes them, and tells Nestor how the device listens (by
+keywords, with a model trained for the word, or not at all). `listenFor` is what the engine listens
+for until Nestor gives its own.
+
+Engines register by the format of the model they load: `wakeWords({ keywords, models })` is one
+`WakeWord` that sends a model to the engine of its format and everything else to the keywords
+engine. When the household has a model of a format the device has an engine for, the SDK fetches it
+from Nestor and checks its SHA-256 first; for any other format, or a model that cannot be fetched,
+checked or loaded, the keywords engine listens and Nestor is told why. A new format needs one more
+engine, nothing in the protocol nor in Nestor. No engine for a dedicated model is bundled.
 
 In Node, `keywordWakeWord()` (`@nestor-home/satellite/keywords`, with the optional `sherpa-onnx`
-package) spots any word the model can spell, with no training. Its default model (English, 17.6 MB)
-is downloaded once into `~/.cache/nestor-satellite`; `folder` takes another sherpa-onnx keyword
-spotting model. It loads no trained model: with one, Nestor is told and the word is spotted by keywords.
+package) is the keywords engine. It is keyword spotting, not transcription: the word and each
+variant are spelled into the model's pieces (accents dropped, upper case, longest piece first), and
+the decoder searches the sound for those sequences only, so any word the model can spell works with
+no training and nothing else is ever recognised. The sensitivity `s` sets each keyword's boosting
+score and trigger threshold, by the same formula in every Nestor SDK (`keywordTuning`):
+
+```text
+boost     = 0.5 + s         (0.5 to 1.5; 1.0 at 0.5, sherpa-onnx's default)
+threshold = 0.45 - 0.4 * s  (0.45 to 0.05; 0.25 at 0.5, sherpa-onnx's default)
+```
+
+Its default model (English, 17.6 MB) is downloaded once into `~/.cache/nestor-satellite` and its
+SHA-256 checked; `folder` takes another sherpa-onnx keyword spotting model. A variant the model
+cannot spell is left out, with a warning.
 
 ```ts
 import { keywordWakeWord } from "@nestor-home/satellite/keywords";
@@ -89,12 +107,13 @@ declares `audio.speech_activity`.
 
 In Node, the machine's microphone and speaker, with nothing to write (`--text` to write in the
 terminal too, `--no-voice` for the terminal alone). With `sherpa-onnx` installed next to it, the
-household's word wakes it (`--wake-word` until Nestor gives it, `--keywords-model` for another model);
+household's word wakes it (`--wake-word`, `--wake-variants "<a>,<b>"` and `--wake-sensitivity 0..1`
+until Nestor gives it, `--keywords-model` for another model);
 `--enter-to-talk` wakes it with Enter:
 
 ```bash
 npm install -g @nestor-home/satellite sherpa-onnx
-NESTOR_PAIRING_URI='nestor+http://nestor.local:8471/?code=K7QF2M9X' nestor-satellite run --room salon --wake-word "Nestor"
+NESTOR_PAIRING_URI='nestor+http://nestor.local:8471/?code=K7QF2M9X' nestor-satellite run --room salon --wake-word "Richie" --wake-variants "Ritchie,Richi"
 ```
 
 A camera (`@nestor-home/satellite/video`, declares `video.capture`) films only in a session a person

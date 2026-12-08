@@ -4,11 +4,11 @@
  */
 
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { DEFAULT_KEYWORDS_MODEL, keywordWakeWord } from "../src/keywords/index.js";
+import { DEFAULT_KEYWORDS_MODEL, keywordTuning, keywordWakeWord } from "../src/keywords/index.js";
 import type { Detection } from "../src/wake.js";
 
 const CACHE = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "nestor-satellite");
@@ -34,19 +34,61 @@ function heard(word: ReturnType<typeof keywordWakeWord>, recording: { rate: numb
   return found;
 }
 
-it("spots any word the model can spell, accents dropped, once, in what is said; nothing elsewhere", async () => {
-  const word = keywordWakeWord({ threshold: 0.2 });
+it("spots the word or any of its variants the model can spell, accents dropped, once; nothing elsewhere", async () => {
+  const word = keywordWakeWord();
+  const request = { word: "Nestor", variants: ["Lövely Chîld", "日本"], sensitivity: 0.6 };
   try {
-    // "... had given her a lovely child whose place was ..."
-    expect(await word.listen("Lövely Chîld")).toBe("keywords");
-    expect(heard(word, await frames("1.wav"))).toEqual([{ word: "Lövely Chîld", score: 0.2 }]);
+    // "... had given her a lovely child whose place was ...": a variant, reported as the household's word.
+    expect(await word.listen(request)).toBe("keywords");
+    expect(heard(word, await frames("1.wav"))).toEqual([{ word: "Nestor", score: keywordTuning(0.6).threshold }]);
     expect(heard(word, await frames("0.wav"))).toEqual([]); // "after early nightfall the yellow lamps ..."
-    await expect(word.listen("日本")).rejects.toThrow(/cannot spell/); // and it keeps its word
+    await expect(word.listen({ ...request, word: "日本" })).rejects.toThrow(/cannot spell/); // and it keeps its word
     expect(heard(word, await frames("1.wav"))).toHaveLength(1);
   } finally {
     word.close();
   }
 }, 60_000);
+
+it("maps the sensitivity to sherpa-onnx's boost and threshold by the formula every Nestor SDK shares", () => {
+  expect([0, 0.25, 0.5, 0.75, 1].map((s) => keywordTuning(s))).toEqual([
+    { boost: 0.5, threshold: 0.45 },
+    { boost: 0.75, threshold: 0.35 },
+    { boost: 1, threshold: 0.25 }, // sherpa-onnx's own defaults
+    { boost: 1.25, threshold: expect.closeTo(0.15, 10) },
+    { boost: 1.5, threshold: expect.closeTo(0.05, 10) },
+  ]);
+  expect(() => keywordTuning(1.1)).toThrow(RangeError);
+});
+
+it("hands sherpa-onnx one line per spelling, each with its boost, threshold and the household's word", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "nestor-kws-"));
+  const pieces = ["▁RI", "CH", "IE", "▁RI", "T", "I", "▁NE", "S", "TOR", "▁"];
+  await writeFile(join(folder, "tokens.txt"), pieces.map((piece, id) => `${piece} ${id}`).join("\n"));
+  for (const part of ["encoder", "decoder", "joiner"]) await writeFile(join(folder, `${part}.onnx`), "");
+  const configs: { keywordsBuf: string }[] = [];
+  const stream = { acceptWaveform() {}, free() {} };
+  const kws = {
+    createStream: () => stream,
+    isReady: () => false,
+    decode() {},
+    reset() {},
+    getResult: () => ({ keyword: "" }),
+    free() {},
+  };
+  const sherpa = async () => ({
+    createKws: (config: object) => {
+      configs.push(config as { keywordsBuf: string });
+      return kws;
+    },
+  });
+  const word = keywordWakeWord({ folder, sherpa });
+  // A variant spelled as the word itself is said once; one the model cannot spell is left out.
+  await word.listen({ word: "Richie", variants: ["Ritchie", "Rïchie", "Ri4"], sensitivity: 0.3 });
+  expect(configs[0]?.keywordsBuf.split("\n")).toEqual([
+    "▁RI CH IE :0.800 #0.330 @Richie",
+    "▁RI T CH IE :0.800 #0.330 @Richie",
+  ]);
+});
 
 it("never keeps a model whose SHA-256 is not the one pinned, and tries again with the next word", async () => {
   const cache = await mkdtemp(join(tmpdir(), "nestor-kws-"));
@@ -56,8 +98,9 @@ it("never keeps a model whose SHA-256 is not the one pinned, and tries again wit
     return new Response(new Uint8Array([1, 2, 3]));
   };
   const word = keywordWakeWord({ cache, fetch: fetch as typeof globalThis.fetch });
-  await expect(word.listen("Nestor")).rejects.toThrow(/SHA-256/);
-  await expect(word.listen("Nestor")).rejects.toThrow(/SHA-256/);
+  const request = { word: "Nestor", variants: [], sensitivity: 0.5 };
+  await expect(word.listen(request)).rejects.toThrow(/SHA-256/);
+  await expect(word.listen(request)).rejects.toThrow(/SHA-256/);
   expect(fetches).toBe(2);
   expect(existsSync(cache) ? await readdir(cache) : []).toEqual([]);
 });

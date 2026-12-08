@@ -89,11 +89,30 @@ describe("nestor-satellite run", () => {
   it("wakes on a word with sherpa-onnx installed, --wake-word until Nestor gives one; never without a microphone", async () => {
     const argv = ["run", "--core", "http://c", "--room", "salon"];
     const args = parse([...argv, "--wake-word", "Nestor", "--keywords-model", "/models/kws"], NO_ENV) as Arguments;
-    expect(args).toMatchObject({ wakeWord: "Nestor", keywordsModel: "/models/kws" });
+    expect(args).toMatchObject({
+      wake: { word: "Nestor", variants: [], sensitivity: 0.5 },
+      keywordsModel: "/models/kws",
+    });
     expect(await wakeWordEngine(args, quiet)).toBeDefined(); // sherpa-onnx is installed here
     expect(await wakeWordEngine(parse([...argv, "--input", "none"], NO_ENV) as Arguments, quiet)).toBeUndefined();
     expect(() => parse([...argv, "--no-voice", "--text", "--wake-word", "Nestor"], NO_ENV)).toThrow(/needs the voice/);
-    expect(() => parse([...argv, "--wake-word", " "], NO_ENV)).toThrow(/--wake-word is empty/);
+    expect(() => parse([...argv, "--wake-word", " "], NO_ENV)).toThrow(/--wake-word holds 1 to 64/);
+  });
+
+  it("takes the word's variants and sensitivity, checked as the protocol checks the household's", () => {
+    const argv = ["run", "--core", "http://c", "--room", "salon", "--wake-word", " Richie "];
+    const wake = (...more: string[]) => (parse([...argv, ...more], NO_ENV) as Arguments).wake;
+    expect(wake("--wake-variants", "Ritchie, Richi,,Ritchie", "--wake-sensitivity", "0.8")).toEqual({
+      word: "Richie",
+      variants: ["Ritchie", "Richi"],
+      sensitivity: 0.8,
+    });
+    expect(() => wake("--wake-variants", [..."abcdefghijk"].join(","))).toThrow(/at most 10/);
+    for (const level of ["1.5", "-0.1", "loud", ""]) {
+      expect(() => wake(`--wake-sensitivity=${level}`)).toThrow(/from 0 to 1/);
+    }
+    const alone = ["run", "--core", "http://c", "--room", "salon", "--wake-sensitivity", "0.8"];
+    expect(() => parse(alone, NO_ENV)).toThrow(/go with --wake-word/);
   });
 
   it("answers help and version, and exits 2 on misuse", async () => {

@@ -6,14 +6,15 @@
  *     NESTOR_PAIRING_URI=nestor+http://nestor.local:8471/?code=K7QF2M9X nestor-satellite run --room salon
  *     nestor-satellite run --core http://nestor.local:8471 --room bureau --text --no-voice
  *     nestor-satellite run --core http://nestor.local:8471 --room salon --enter-to-talk
- *     nestor-satellite run --core http://nestor.local:8471 --room salon --wake-word "Nestor"
+ *     nestor-satellite run --core http://nestor.local:8471 --room salon --wake-word "Richie" --wake-variants "Ritchie,Richi"
  *
  * With an enrollment code (`--pairing-uri`, `--pairing-code`, or the same in `NESTOR_PAIRING_URI`,
  * `NESTOR_PAIRING_CODE`), the first run pairs at once; without one, it says a device code to type in
  * Nestor on its speaker (the bundled voice) and logs it. The token is then kept in `~/.config/nestor-satellite/<id>.json`. Audio goes through a recorder and a player command
  * (`arecord`/`aplay` on Linux, SoX's `rec`/`play` on macOS) exchanging raw 48 kHz s16le mono PCM.
  * Its microphone goes to Nestor only once woken: by the household's word when the optional `sherpa-onnx`
- * package is installed (`@nestor-home/satellite/keywords`; `--wake-word` until Nestor gives its word), with
+ * package is installed (`@nestor-home/satellite/keywords`; `--wake-word`, `--wake-variants` and `--wake-sensitivity`
+ * until Nestor gives its word), with
  * `--enter-to-talk` by an empty line (another cuts it off), and right after a question Nestor asks aloud.
  */
 
@@ -26,6 +27,7 @@ import { describe, type Logger } from "../log.js";
 import { Manifest, ProtocolError } from "../protocol.js";
 import { CapabilityNotAllowed, Satellite } from "../satellite.js";
 import { SDK_VERSION } from "../version.js";
+import { DEFAULT_WAKE_SENSITIVITY, MAX_WAKE_VARIANTS, MAX_WAKE_WORD } from "../wire.js";
 import { type AudioSink, type AudioSource, CommandSink, CommandSource, DiscardSink, SilenceSource } from "./audio.js";
 import { type Environment, languagesFromEnv, PAIRING_CODE_ENV, PAIRING_URI_ENV, readProvisioning } from "./env.js";
 import { FileTokenStore } from "./tokens.js";
@@ -61,6 +63,10 @@ Options:
   --wake-word <text>    the word it wakes on until Nestor gives the household's; needs the
                         sherpa-onnx package next to this one (with it, Nestor's word wakes it
                         even without this option)
+  --wake-variants <a,b> other spellings of that word that wake it too, comma-separated (at most
+                        ${MAX_WAKE_VARIANTS})
+  --wake-sensitivity <0..1> how easily that word wakes it: higher, fewer misses but more false
+                        wakes (default: ${DEFAULT_WAKE_SENSITIVITY})
   --keywords-model <dir> a sherpa-onnx keyword spotting model's folder (default: an English model,
                         downloaded once into ~/.cache/nestor-satellite)
   --enter-to-talk       an empty line wakes it (its microphone goes to Nestor), another cuts it off
@@ -85,8 +91,10 @@ export interface Arguments {
   readonly text: boolean;
   readonly voice: boolean;
   readonly enterToTalk: boolean;
-  /** The word listened for until the core gives the household's. */
-  readonly wakeWord: string | undefined;
+  /** The word listened for until the core gives the household's, its variants and sensitivity. */
+  readonly wake:
+    | { readonly word: string; readonly variants: readonly string[]; readonly sensitivity: number }
+    | undefined;
   readonly keywordsModel: string | undefined;
   /** The enrollment code a person configured (canonical form), if any. */
   readonly enrollment: string | undefined;
@@ -119,6 +127,8 @@ export function parse(argv: readonly string[], env: Environment = process.env): 
       voice: { type: "boolean" },
       "enter-to-talk": { type: "boolean" },
       "wake-word": { type: "string" },
+      "wake-variants": { type: "string" },
+      "wake-sensitivity": { type: "string" },
       "keywords-model": { type: "string" },
       "pairing-uri": { type: "string" },
       "pairing-code": { type: "string" },
@@ -147,12 +157,11 @@ export function parse(argv: readonly string[], env: Environment = process.env): 
   const voice = values.voice ?? true;
   const enterToTalk = values["enter-to-talk"] ?? false;
   if (enterToTalk && !voice) throw new UsageError("--enter-to-talk wakes the microphone: it needs the voice");
-  const wakeWord = values["wake-word"];
   const keywordsModel = values["keywords-model"];
-  if (!voice && (wakeWord !== undefined || keywordsModel !== undefined)) {
+  if (!voice && (values["wake-word"] !== undefined || keywordsModel !== undefined)) {
     throw new UsageError("a wake word listens to the microphone: it needs the voice");
   }
-  if (wakeWord !== undefined && [...wakeWord.trim()].length === 0) throw new UsageError("--wake-word is empty");
+  const wake = wakeOptions(values["wake-word"], values["wake-variants"], values["wake-sensitivity"]);
   return {
     core,
     room: values.room,
@@ -166,7 +175,7 @@ export function parse(argv: readonly string[], env: Environment = process.env): 
     text: values.text ?? false,
     voice,
     enterToTalk,
-    wakeWord,
+    wake,
     keywordsModel,
     enrollment: provisioning?.enrollment,
     locale: values.locale === undefined ? languagesFromEnv(env) : [values.locale],
@@ -176,13 +185,39 @@ export function parse(argv: readonly string[], env: Environment = process.env): 
 
 export class UsageError extends Error {}
 
+/** `--wake-word`, `--wake-variants` and `--wake-sensitivity`, checked as the protocol checks the household's. */
+function wakeOptions(word: string | undefined, variants: string | undefined, sensitivity: string | undefined) {
+  if (word === undefined) {
+    if (variants !== undefined || sensitivity !== undefined) {
+      throw new UsageError("--wake-variants and --wake-sensitivity go with --wake-word");
+    }
+    return undefined;
+  }
+  const length = (text: string) => [...text].length;
+  const trimmed = word.trim();
+  if (length(trimmed) === 0 || length(trimmed) > MAX_WAKE_WORD) {
+    throw new UsageError(`--wake-word holds 1 to ${MAX_WAKE_WORD} characters`);
+  }
+  const others = [...new Set((variants ?? "").split(",").map((variant) => variant.trim()))].filter(Boolean);
+  if (others.length > MAX_WAKE_VARIANTS || others.some((variant) => length(variant) > MAX_WAKE_WORD)) {
+    throw new UsageError(
+      `--wake-variants holds at most ${MAX_WAKE_VARIANTS} spellings of 1 to ${MAX_WAKE_WORD} characters`,
+    );
+  }
+  const level = sensitivity === undefined ? DEFAULT_WAKE_SENSITIVITY : Number(sensitivity);
+  if (sensitivity?.trim() === "" || !(level >= 0 && level <= 1)) {
+    throw new UsageError("--wake-sensitivity is a number from 0 to 1");
+  }
+  return { word: trimmed, variants: others, sensitivity: level };
+}
+
 /**
  * The wake word engine, when `sherpa-onnx` is installed and the voice has a microphone; a `UsageError` when
  * `--wake-word` or `--keywords-model` asks for one without it.
  */
 export async function wakeWordEngine(args: Arguments, logger: Logger): Promise<KeywordWakeWord | undefined> {
   if (!args.voice || args.input === "none") return undefined;
-  const asked = args.wakeWord !== undefined || args.keywordsModel !== undefined;
+  const asked = args.wake !== undefined || args.keywordsModel !== undefined;
   try {
     const sherpa = await loadSherpa();
     return keywordWakeWord({
@@ -210,7 +245,7 @@ export function build(
     tokens: new FileTokenStore(args.tokenFile),
     ...(args.voice ? { voice: voice(args, logger) } : {}),
     ...(wakeWord === undefined ? {} : { wakeWord }),
-    ...(wakeWord === undefined || args.wakeWord === undefined ? {} : { word: args.wakeWord }),
+    ...(wakeWord === undefined || args.wake === undefined ? {} : { listenFor: args.wake }),
     ...(args.text ? { text: { input: true, display: (text: string) => show(text) } } : {}),
     // The device code is said on the speaker with the bundled voice (unless --output none or
     // --no-voice) and logged; the terminal is not a screen a person looks at while pairing. No

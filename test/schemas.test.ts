@@ -63,7 +63,8 @@ it("knows every value the core may send", () => {
   expect(field("intent.sleep.json", "reason")).toEqual({ enum: [...wire.SLEEP_REASONS] });
   expect(field("observation.wake_word.json", "engine")).toEqual({ enum: [...wire.WAKE_ENGINES] });
   const model = field("intent.wake_word.json", "model") as { anyOf: { properties?: { format: unknown } }[] };
-  expect(model.anyOf[1]?.properties?.format).toEqual({ enum: [...wire.WAKE_MODEL_FORMATS] });
+  expect(model.anyOf[1]?.properties?.format).toMatchObject({ pattern: wire.WAKE_MODEL_FORMAT.source });
+  expect(field("intent.wake_word.json", "variants")).toMatchObject({ maxItems: wire.MAX_WAKE_VARIANTS });
 });
 
 it("knows every message type of the protocol", () => {
@@ -164,13 +165,23 @@ describe("what the schema allows the core to send, the SDK reads", () => {
       type: "welcome",
       id: "m-17",
       at,
-      payload: { device_id: "a", room: "r", capabilities: ["audio.capture"], wake: { word: "Nestor", model: null } },
+      payload: {
+        device_id: "a",
+        room: "r",
+        capabilities: ["audio.capture"],
+        wake: { word: "Nestor", variants: [], sensitivity: 0.5, model: null },
+      },
     },
     {
       type: "intent.wake_word",
       id: "m-18",
       at,
-      payload: { word: "Nestor", model: { sha256: "0".repeat(64), size: 1024, format: "openwakeword" } },
+      payload: {
+        word: "Richie",
+        variants: ["Ritchie", "Richi"],
+        sensitivity: 0.7,
+        model: { sha256: "0".repeat(64), size: 1024, format: "livekit-v2" },
+      },
     },
   ])("$type ($id)", (message) => {
     validate(message, `${message.type}.json`);

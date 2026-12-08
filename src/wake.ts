@@ -28,14 +28,7 @@ import type { Gate } from "./audio.js";
 import type { Messages } from "./i18n.js";
 import { describe, type Logger } from "./log.js";
 import { AUDIO_CAPTURE, SPEECH_ACTIVITY } from "./protocol.js";
-import {
-  type SatelliteMessage,
-  speechActivity,
-  type WakeIntent,
-  type WakeModelFormat,
-  wake,
-  wakeCancelled,
-} from "./wire.js";
+import { type SatelliteMessage, speechActivity, type WakeIntent, wake, wakeCancelled } from "./wire.js";
 
 /** W5: how recently the core's voice must have been played for `intent.listen` to open the microphone. */
 export const LISTEN_AFTER_MS = 3000;
@@ -65,30 +58,93 @@ export interface Detection {
 
 /** A dedicated model of the household's word, fetched from the core and its SHA-256 checked. */
 export interface WakeModelFile {
-  readonly format: WakeModelFormat;
+  /** What kind of model it is, as the core declared it (`livekit-v2`, `openwakeword`, a custom one). */
+  readonly format: string;
   readonly sha256: string;
   readonly bytes: Uint8Array;
 }
 
+/** What to listen for (W7): the household's word, its variants, how easily it wakes, and its model when used. */
+export interface WakeWordRequest {
+  /** As people say it: 1 to 64 characters. */
+  readonly word: string;
+  /** Other spellings that should wake it too, each 1 to 64 characters. */
+  readonly variants: readonly string[];
+  /** From 0 to 1: higher wakes more easily (fewer misses, more false wakes). */
+  readonly sensitivity: number;
+  /** A checked file of a format the engine lists in `formats`; absent: listen by keywords. */
+  readonly model?: WakeModelFile;
+}
+
 /**
  * Listens for the household's word in the microphone's frames, on the device. In Node, `keywordWakeWord()`
- * (`@nestor-home/satellite/keywords`) spots any word with sherpa-onnx; elsewhere, plug an engine that runs where the
- * satellite runs.
+ * (`@nestor-home/satellite/keywords`) spots any word with sherpa-onnx; `wakeWords()` adds engines for dedicated
+ * models by format; elsewhere, plug an engine that runs where the satellite runs.
  */
 export interface WakeWord {
   /** How long after the end of its word it may detect it: that much audio is sent first (W3). 0 by default. */
   readonly delayMs?: number;
   /** The formats of dedicated models it can load; none by default: it listens by keywords only. */
-  readonly models?: readonly WakeModelFormat[];
-  /**
-   * Listen for `word` from now on (W7): with `model`, a checked file of a format it lists, when given; by keywords
-   * otherwise. Resolves with how it listens; rejects when it cannot, and listens as before.
-   */
-  listen(word: string, model?: WakeModelFile): Promise<"keywords" | "model">;
+  readonly formats?: readonly string[];
+  /** Listen for `request` from now on (W7). Resolves with how it listens; rejects when it cannot, and listens as before. */
+  listen(request: WakeWordRequest): Promise<"keywords" | "model">;
   /** The next frame of the microphone (16-bit mono PCM, about 20 ms); the word if it just ended. Returns at once. */
   hear(pcm: Int16Array, sampleRate: number): Detection | null;
   /** Forget what was heard: the device woke, fell asleep or opened its microphone again. */
   reset?(): void;
+}
+
+/** The engines a satellite listens with: one by keywords, and one per format of dedicated model. */
+export interface WakeEngines {
+  /** Any word and its variants, spelled (`keywordWakeWord()` in Node). */
+  readonly keywords?: WakeWord;
+  /** The engine that loads each format of dedicated model, e.g. `{ "livekit-v2": myEngine }`. */
+  readonly models?: Readonly<Record<string, WakeWord>>;
+}
+
+/**
+ * The registry of wake word engines by format, as one `WakeWord`: a request with a model goes to the engine of its
+ * format, any other to the keywords engine, and the frames to the engine that listens now. A new format of model
+ * needs one more engine here, nothing in the protocol nor the core.
+ *
+ *     new Satellite({ wakeWord: wakeWords({ keywords: keywordWakeWord(), models: { "livekit-v2": livekit } }), … })
+ */
+export function wakeWords(engines: WakeEngines): WakeWord {
+  return new WakeWordRegistry(engines);
+}
+
+class WakeWordRegistry implements WakeWord {
+  readonly delayMs: number;
+  readonly formats: readonly string[];
+  private active: WakeWord | null = null;
+
+  constructor(private readonly engines: WakeEngines) {
+    const all = [engines.keywords, ...Object.values(engines.models ?? {})];
+    this.delayMs = Math.max(0, ...all.map((engine) => engine?.delayMs ?? 0));
+    this.formats = Object.keys(engines.models ?? {});
+  }
+
+  async listen(request: WakeWordRequest): Promise<"keywords" | "model"> {
+    const { model } = request;
+    const { keywords, models = {} } = this.engines;
+    const engine =
+      model === undefined ? keywords : Object.hasOwn(models, model.format) ? models[model.format] : undefined;
+    if (engine === undefined) {
+      throw new Error(model === undefined ? "no keywords engine" : `no engine for ${model.format} models`);
+    }
+    const how = await engine.listen(request);
+    if (this.active !== engine) this.active?.reset?.();
+    this.active = engine;
+    return how;
+  }
+
+  hear(pcm: Int16Array, sampleRate: number): Detection | null {
+    return this.active?.hear(pcm, sampleRate) ?? null;
+  }
+
+  reset(): void {
+    this.active?.reset?.();
+  }
 }
 
 /** Tells speech from silence in the microphone's frames, on the device: declares `audio.speech_activity`. */

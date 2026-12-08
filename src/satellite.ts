@@ -82,6 +82,7 @@ import type { TokenStore } from "./tokens.js";
 import { SoftwareUpdates, UPDATE_CHECK_MS, type Updater } from "./update.js";
 import { type VoiceActivity, WakeGate, type WakeModelFile, type WakeWord, type Waking } from "./wake.js";
 import {
+  DEFAULT_WAKE_SENSITIVITY,
   hello,
   type MediaIntent,
   parseAnswer,
@@ -97,12 +98,20 @@ import {
 
 /** How the engine listens for the household's word; `retry`: something failed that may work next time. */
 interface Listening {
-  readonly word: string;
-  /** The model's SHA-256, if the core gave one. */
-  readonly model: string | null;
+  readonly setting: WakeSetting;
   readonly engine: WakeEngine;
   readonly error: string | null;
   readonly retry: boolean;
+}
+
+function sameSetting(a: WakeSetting, b: WakeSetting): boolean {
+  return (
+    a.word === b.word &&
+    a.sensitivity === b.sensitivity &&
+    a.variants.length === b.variants.length &&
+    a.variants.every((variant, i) => variant === b.variants[i]) &&
+    (a.model?.sha256 ?? null) === (b.model?.sha256 ?? null)
+  );
 }
 
 /** An observation the device did not declare, or the household did not allow. */
@@ -185,8 +194,15 @@ export interface SatelliteOptions {
    * sends its microphone to the core. In Node, `keywordWakeWord()` (`@nestor-home/satellite/keywords`).
    */
   readonly wakeWord?: WakeWord;
-  /** The word the `wakeWord` engine listens for until the core gives the household's (before pairing, or with no core). */
-  readonly word?: string;
+  /**
+   * What the `wakeWord` engine listens for until the core gives the household's word (before pairing, or with no
+   * core): a word, its variants (none by default) and its sensitivity (0.5 by default).
+   */
+  readonly listenFor?: {
+    readonly word: string;
+    readonly variants?: readonly string[];
+    readonly sensitivity?: number;
+  };
   /**
    * Tells speech from silence on the device, in the voice's microphone: declares
    * `audio.speech_activity` (asleep, it says when people speak, sending no sound), and lets the
@@ -411,8 +427,10 @@ export class Satellite {
     this.running = true;
     const hearing = new AbortController();
     const heard = this.gate === null ? Promise.resolve() : this.hear(this.gate, hearing.signal);
-    if (this.options.word !== undefined && this.listening === null) {
-      this.applyWakeWord({ word: this.options.word, model: null }, null);
+    const own = this.options.listenFor;
+    if (own !== undefined && this.listening === null) {
+      const { word, variants = [], sensitivity = DEFAULT_WAKE_SENSITIVITY } = own;
+      this.applyWakeWord({ word, variants, sensitivity, model: null }, null);
     }
     try {
       const backoff = new Backoff(this.backoff);
@@ -711,15 +729,14 @@ export class Satellite {
 
   /**
    * Listen for the household's word (W7), after the settings given before; given by the core (`token`), say how
-   * in `observation.wake_word`. The same word and model as now are not loaded again, only said, unless something
-   * failed that may work this time (fetching or loading the model, the engine itself).
+   * in `observation.wake_word`. The same setting as now is not loaded again, only said, unless something failed
+   * that may work this time (fetching or loading the model, the engine itself).
    */
   private applyWakeWord(setting: WakeSetting, token: string | null): void {
     this.wakeWords = this.wakeWords.then(async () => {
-      const model = setting.model?.sha256 ?? null;
       const now = this.listening;
-      const same = now !== null && now.word === setting.word && now.model === model && !now.retry;
-      const applied = same ? now : await this.listenFor(setting, token);
+      const same = now !== null && !now.retry && sameSetting(now.setting, setting);
+      const applied = same ? now : await this.engineFor(setting, token);
       this.listening = applied;
       if (applied.error !== null) {
         const { engine, error } = applied;
@@ -732,17 +749,17 @@ export class Satellite {
   }
 
   /** The engine set to `setting`: with its model when it can load one, by keywords otherwise; `none` without one. */
-  private async listenFor(setting: WakeSetting, token: string | null): Promise<Listening> {
-    const { word, model } = setting;
+  private async engineFor(setting: WakeSetting, token: string | null): Promise<Listening> {
+    const { model, ...request } = setting;
     const engine = this.options.wakeWord;
     let error: string | null = null;
     let retry = false;
-    const applied = (how: WakeEngine) => ({ word, model: model?.sha256 ?? null, engine: how, error, retry });
+    const applied = (how: WakeEngine) => ({ setting, engine: how, error, retry });
     if (engine === undefined) return applied("none");
     if (model !== null && token !== null) {
-      if (engine.models?.includes(model.format)) {
+      if (engine.formats?.includes(model.format)) {
         try {
-          return applied(await engine.listen(word, await this.wakeModel(model, token)));
+          return applied(await engine.listen({ ...request, model: await this.wakeModel(model, token) }));
         } catch (failure) {
           error = describe(failure);
           retry = true;
@@ -752,7 +769,7 @@ export class Satellite {
       }
     }
     try {
-      return applied(await engine.listen(word));
+      return applied(await engine.listen(request));
     } catch (failure) {
       const why = `the wake word engine failed: ${describe(failure)}`;
       error = error === null ? why : `${error}; ${why}`;

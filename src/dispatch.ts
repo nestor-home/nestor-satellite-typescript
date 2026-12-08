@@ -84,7 +84,10 @@ export class Dispatcher {
         this.call(() => this.wake?.(message));
         break;
       case "intent.wake_word":
-        this.call(() => this.wakeWord?.({ word: message.word, model: message.model }));
+        this.call(() => {
+          const { type: _, ...setting } = message;
+          this.wakeWord?.(setting);
+        });
         break;
     }
     this.reply(ack(received.id)); // received, whatever the body made of it
