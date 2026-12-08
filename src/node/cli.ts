@@ -19,7 +19,7 @@ import { hostname } from "node:os";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import type { Voice } from "../audio.js";
-import type { Logger } from "../log.js";
+import { describe, type Logger } from "../log.js";
 import { Manifest, ProtocolError } from "../protocol.js";
 import { CapabilityNotAllowed, Satellite } from "../satellite.js";
 import { SDK_VERSION } from "../version.js";
@@ -214,7 +214,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   try {
     args = parse(argv);
   } catch (error) {
-    console.error(`${error instanceof Error ? error.message : String(error)}\n\n${USAGE}`);
+    console.error(`${describe(error)}\n\n${USAGE}`);
     return 2;
   }
   if (args === "help") {
@@ -230,7 +230,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   try {
     satellite = build(args, logger);
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(describe(error));
     return 2;
   }
   const stopping = new AbortController();
@@ -243,7 +243,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     await satellite.run(stopping.signal);
     return 0;
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(describe(error));
     return 1;
   } finally {
     process.off("SIGINT", stop);

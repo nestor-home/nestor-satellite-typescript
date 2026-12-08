@@ -1,5 +1,5 @@
 /**
- * A `Peer` over any standard `RTCPeerConnection` — the browser's or `@roamhq/wrtc`'s. Only the
+ * A `Peer` over any standard `RTCPeerConnection`: the browser's or `@roamhq/wrtc`'s. Only the
  * audio differs between them, behind `AudioBridge`; a session that films adds the camera's track.
  *
  * The interfaces below are the part of the W3C API this file uses, kept structural so that neither

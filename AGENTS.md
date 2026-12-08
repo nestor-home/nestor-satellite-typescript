@@ -30,6 +30,7 @@ src/              the core: runs anywhere, imports no platform API and no WebRTC
 ├── i18n.ts       Messages: every sentence for people, through Fluent; locales.ts holds en and fr
 ├── tokens.ts     TokenStore (token and refused codes' hashes), MemoryTokenStore, LocalStorageTokenStore
 ├── link.ts       the link's WebSocket (the platform's), its URL and close codes
+├── time.ts       sleep (cut short by a signal) and Backoff, the growing delay between attempts
 ├── update.ts     Updater: what a device that updates its own software provides; reports and installs (U1-U3)
 ├── audio.ts      the Voice / Peer / Gate ports: the microphone heard for the satellite's life through the
 │                 gate, WebRTC audio offered once welcomed with audio allowed and `welcome.voice`;
