@@ -1,7 +1,7 @@
 {
   "name": "@nestor-home/satellite",
   "version": "0.8.0",
-  "description": "TypeScript SDK to write Nestor satellites, in browsers and in Node: pairing, the WebSocket link, text, and WebRTC audio and video as options.",
+  "description": "TypeScript SDK to write Nestor satellites, in browsers and in Node: pairing, the WebSocket link, text, WebRTC audio and video, and a wake word in Node as options.",
   "keywords": [
     "nestor",
     "satellite",
@@ -32,6 +32,10 @@
     "./node": {
       "types": "./dist/node/index.d.ts",
       "default": "./dist/node/index.js"
+    },
+    "./keywords": {
+      "types": "./dist/keywords/index.d.ts",
+      "default": "./dist/keywords/index.js"
     },
     "./qr": {
       "types": "./dist/qr/index.d.ts",
@@ -71,10 +75,14 @@
   },
   "peerDependencies": {
     "@roamhq/wrtc": "^0.10.0",
+    "sherpa-onnx": "^2.0.3",
     "zxing-wasm": "^3.1.6"
   },
   "peerDependenciesMeta": {
     "@roamhq/wrtc": {
+      "optional": true
+    },
+    "sherpa-onnx": {
       "optional": true
     },
     "zxing-wasm": {
@@ -92,6 +100,7 @@
     "lefthook": "2.3.1",
     "playwright-core": "1.65.2",
     "publint": "0.3.25",
+    "sherpa-onnx": "2.0.3",
     "typescript": "7.0.2",
     "vite": "8.4.1",
     "vitest": "5.1.2",

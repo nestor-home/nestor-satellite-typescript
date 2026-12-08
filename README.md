@@ -13,6 +13,7 @@ opens in Nestor. It does not depend on the Nestor server.
 ```bash
 pnpm add @nestor-home/satellite
 pnpm add @roamhq/wrtc   # in Node, to talk aloud
+pnpm add sherpa-onnx    # in Node, to wake on the household's word
 ```
 
 A tab that writes with the assistant needs no WebRTC: the main entry point is the link, text,
@@ -58,19 +59,64 @@ talk.onpointerdown = () => satellite.cancel() || satellite.wake(); // tap to tal
 ```
 
 The microphone goes to Nestor only while the device is awake; asleep, it sends silence. Something
-wakes it: a person through its program (`wake()`: a button, a touch), or its word, heard on the
-device by the `wakeWord` you give it. Nestor puts it back to sleep once it has answered, and may keep
-listening right after a question it asked aloud. A device with no trigger never sends its microphone
-otherwise. Woken while Nestor cannot be reached, a device with a speaker says so in the bundled voice.
-The SDK bundles no wake word engine nor voice activity detector: plug your own (`WakeWord`,
-`VoiceActivity`, which also declares `audio.speech_activity`). See
-[Waking](https://nestorhome.dev/docs/satellites/protocol/) in the protocol.
+wakes it: a person through its program (`wake()`: a button, a touch), or the household's word, heard on
+the device by the `wakeWord` engine you give it. Nestor puts it back to sleep once it has answered, and
+may keep listening right after a question it asked aloud. A device with no trigger never sends its
+microphone otherwise. Woken while Nestor cannot be reached, a device with a speaker says so in the
+bundled voice. See [Waking](https://nestorhome.dev/docs/satellites/protocol/) in the protocol.
+
+A household has one wake word, set in Nestor, with its written variants (other spellings that should
+wake it too) and a sensitivity from 0 to 1 (higher: fewer misses, more false wakes). The SDK hands all
+three to the engine whenever Nestor gives or changes them, and tells Nestor how the device listens (by
+keywords, with a model trained for the word, or not at all). As everywhere in the protocol, an unset
+field is absent, never `null`: no `model` without one, no `error` in `observation.wake_word` when
+nothing went wrong. `listenFor` is what the engine listens
+for until Nestor gives its own.
+
+Engines register by the format of the model they load: `wakeWords({ keywords, models })` is one
+`WakeWord` that sends a model to the engine of its format and everything else to the keywords
+engine. When the household has a model of a format the device has an engine for, the SDK fetches it
+from Nestor and checks its SHA-256 first; for any other format, or a model that cannot be fetched,
+checked or loaded, the keywords engine listens and Nestor is told why. A new format needs one more
+engine, nothing in the protocol nor in Nestor. No engine for a dedicated model is bundled.
+
+In Node, `keywordWakeWord()` (`@nestor-home/satellite/keywords`, with the optional `sherpa-onnx`
+package) is the keywords engine. It is keyword spotting, not transcription: the word and each
+variant are spelled into the model's pieces (accents dropped, upper case, split into words at spaces
+and at punctuation other than an apostrophe, longest piece first), and
+the decoder searches the sound for those sequences only, so any word the model can spell works with
+no training and nothing else is ever recognised. The sensitivity `s` sets each keyword's boosting
+score and trigger threshold, by the same formula in every Nestor SDK (`keywordTuning`):
+
+```text
+boost     = 0.5 + s         (0.5 to 1.5; 1.0 at 0.5, sherpa-onnx's default)
+threshold = 0.45 - 0.4 * s  (0.45 to 0.05; 0.25 at 0.5, sherpa-onnx's default)
+```
+
+Its default model (English, 17.6 MB) is downloaded once into `~/.cache/nestor-satellite` and its
+SHA-256 checked; `folder` takes another sherpa-onnx keyword spotting model. A variant the model
+cannot spell is left out, with a warning.
+
+```ts
+import { keywordWakeWord } from "@nestor-home/satellite/keywords";
+import { nodeVoice } from "@nestor-home/satellite/node";
+
+const satellite = new Satellite({ ...options, voice: nodeVoice({ source, sink }), wakeWord: keywordWakeWord() });
+```
+
+sherpa-onnx has no build for browsers on npm: in a browser, plug your own `WakeWord` or wake the device
+with `wake()`. No voice activity detector is bundled either: plug your own `VoiceActivity`, which also
+declares `audio.speech_activity`.
 
 In Node, the machine's microphone and speaker, with nothing to write (`--text` to write in the
-terminal too, `--no-voice` for the terminal alone); `--enter-to-talk` wakes it with Enter:
+terminal too, `--no-voice` for the terminal alone). With `sherpa-onnx` installed next to it, the
+household's word wakes it (`--wake-word`, `--wake-variants "<a>,<b>"` and `--wake-sensitivity 0..1`
+until Nestor gives it, `--keywords-model` for another model);
+`--enter-to-talk` wakes it with Enter:
 
 ```bash
-NESTOR_PAIRING_URI='nestor+http://nestor.local:8471/?code=K7QF2M9X' npx nestor-satellite run --room salon --enter-to-talk
+npm install -g @nestor-home/satellite sherpa-onnx
+NESTOR_PAIRING_URI='nestor+http://nestor.local:8471/?code=K7QF2M9X' nestor-satellite run --room salon --wake-word "Richie" --wake-variants "Ritchie,Richi"
 ```
 
 A camera (`@nestor-home/satellite/video`, declares `video.capture`) films only in a session a person

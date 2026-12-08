@@ -1,13 +1,22 @@
 /**
  * What the satellite does with each message from the core: hand intents to the body (the
  * assistant's words to the text display, an update to the updater, media sessions and pictures to
- * the sessions, listening and sleeping to the microphone's gate) and acknowledge them, take note of the welcome. The link
+ * the sessions, listening and sleeping to the microphone's gate, the household's wake word to the satellite) and
+ * acknowledge them, take note of the welcome. The link
  * reports itself up to the body once it is welcomed.
  */
 
 import { type Body, callBody } from "./body.js";
 import { describe, type Logger, quietLogger } from "./log.js";
-import { type AckMessage, ack, type MediaIntent, parse, type WakeIntent, type Welcome } from "./wire.js";
+import {
+  type AckMessage,
+  ack,
+  type MediaIntent,
+  parse,
+  type WakeIntent,
+  type WakeSetting,
+  type Welcome,
+} from "./wire.js";
 
 export type Outcome = "nothing" | "welcomed";
 
@@ -27,6 +36,8 @@ export class Dispatcher {
     private readonly media?: (id: string, intent: MediaIntent) => void,
     /** `intent.listen` and `intent.sleep`, for the microphone's gate; returns at once. */
     private readonly wake?: (intent: WakeIntent) => void,
+    /** `intent.wake_word`: the household's word to listen for; returns at once. */
+    private readonly wakeWord?: (setting: WakeSetting) => void,
   ) {}
 
   handle(raw: string): Outcome {
@@ -71,6 +82,12 @@ export class Dispatcher {
       case "intent.listen":
       case "intent.sleep":
         this.call(() => this.wake?.(message));
+        break;
+      case "intent.wake_word":
+        this.call(() => {
+          const { type: _, ...setting } = message;
+          this.wakeWord?.(setting);
+        });
         break;
     }
     this.reply(ack(received.id)); // received, whatever the body made of it

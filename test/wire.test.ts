@@ -10,6 +10,16 @@ const of = (type: string, payload: unknown, extra: Record<string, unknown> = {})
   ...extra,
 });
 
+const MODEL = { sha256: "a".repeat(64), size: 1, format: "livekit-v2" };
+/** A valid `intent.wake_word` payload, with `changed` instead. */
+const wakeSetting = (changed: Record<string, unknown>) => ({
+  word: "N",
+  variants: [],
+  sensitivity: 0.5,
+  model: MODEL,
+  ...changed,
+});
+
 describe("what a satellite sends", () => {
   it("is an envelope with a fresh id and the current time", () => {
     const first = wire.ack("intent-1");
@@ -65,7 +75,14 @@ describe("reading the core", () => {
   it("reads a welcome and each intent", () => {
     expect(wire.parse(of("welcome", { device_id: "a", room: "salon", capabilities: ["audio.capture"] }))).toEqual({
       id: "m-1",
-      message: { type: "welcome", deviceId: "a", room: "salon", capabilities: new Set(["audio.capture"]), voice: true },
+      message: {
+        type: "welcome",
+        deviceId: "a",
+        room: "salon",
+        capabilities: new Set(["audio.capture"]),
+        voice: true,
+        wake: null,
+      },
     });
     expect(
       wire.parse(of("welcome", { device_id: "a", room: "r", capabilities: [], voice: false })).message,
@@ -94,6 +111,14 @@ describe("reading the core", () => {
       session: "s-1",
     });
     expect(wire.parse(of("intent.media.snapshot", {})).message).toEqual({ type: "intent.media.snapshot" });
+    const wake = { word: "Nestor", variants: [], sensitivity: 0.5 }; // no model: the field is absent
+    expect(wire.parse(of("welcome", { device_id: "a", room: "r", capabilities: [], wake })).message).toMatchObject({
+      wake,
+    });
+    // A format is free text: one this SDK has never heard of is read all the same.
+    const model = { sha256: "a".repeat(64), size: 210_000, format: "my-own.v3" };
+    const setting = { word: "Richie", variants: ["Ritchie", "Richi"], sensitivity: 0.8, model };
+    expect(wire.parse(of("intent.wake_word", setting)).message).toEqual({ type: "intent.wake_word", ...setting });
   });
 
   it("takes the assistant's words as the last of their turn when the core does not say", () => {
@@ -149,6 +174,28 @@ describe("reading the core", () => {
     ["an empty session", of("intent.media.close", { session: "" })],
     ["a snapshot with a payload", of("intent.media.snapshot", { size: 2 })],
     ["a listen with a payload", of("intent.listen", { seconds: 3 })],
+    ["a wake word without its variants", of("intent.wake_word", { word: "N", sensitivity: 0.5 })],
+    ["a model that is null rather than absent", of("intent.wake_word", wakeSetting({ model: null }))],
+    ["an empty wake word", of("intent.wake_word", wakeSetting({ word: "" }))],
+    ["an empty variant", of("intent.wake_word", wakeSetting({ variants: [""] }))],
+    ["the same variant twice", of("intent.wake_word", wakeSetting({ variants: ["Richi", "Richi"] }))],
+    ["eleven variants", of("intent.wake_word", wakeSetting({ variants: [..."abcdefghijk"] }))],
+    ["a sensitivity above 1", of("intent.wake_word", wakeSetting({ sensitivity: 1.5 }))],
+    ["a sensitivity that is a string", of("intent.wake_word", wakeSetting({ sensitivity: "0.5" }))],
+    [
+      "a model digest in uppercase",
+      of("intent.wake_word", wakeSetting({ model: { ...MODEL, sha256: "A".repeat(64) } })),
+    ],
+    ["a model of no bytes", of("intent.wake_word", wakeSetting({ model: { ...MODEL, size: 0 } }))],
+    ["a model format in uppercase", of("intent.wake_word", wakeSetting({ model: { ...MODEL, format: "LiveKit" } }))],
+    [
+      "a model format of 65 characters",
+      of("intent.wake_word", wakeSetting({ model: { ...MODEL, format: "a".repeat(65) } })),
+    ],
+    [
+      "a welcome whose wake word is not an object",
+      of("welcome", { device_id: "a", room: "r", capabilities: [], wake: "N" }),
+    ],
   ])("refuses a known message with %s", (_case, data) => {
     expect(() => wire.parse(data)).toThrow(ProtocolError);
   });

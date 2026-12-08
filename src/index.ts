@@ -110,10 +110,14 @@ export {
 } from "./tokens.js";
 export { UPDATE_TRIAL_MS, type Updater } from "./update.js";
 export { SDK_NAME, SDK_VERSION } from "./version.js";
-export type {
-  Detection,
-  VoiceActivity,
-  WakeWord,
-  Waking,
+export {
+  type Detection,
+  type VoiceActivity,
+  type WakeEngines,
+  type WakeModelFile,
+  type WakeWord,
+  type WakeWordRequest,
+  type Waking,
+  wakeWords,
 } from "./wake.js";
 export * as wire from "./wire.js";

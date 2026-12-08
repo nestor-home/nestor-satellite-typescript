@@ -219,6 +219,9 @@ importers:
       publint:
         specifier: 0.3.25
         version: 0.3.25
+      sherpa-onnx:
+        specifier: 2.0.3
+        version: 2.0.3
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -1023,6 +1026,9 @@ packages:
     engines: {node: '>=10'}
     hasBin: true
 
+  sherpa-onnx@2.0.3:
+    resolution: {integrity: sha512-Tt3XNk58RwSleBw5oX5SOqsuT04uQcOb2OxpxynjJE0oRGpUUjLlIegRygJVhnsLtGRKpEtkacsOnNrjj5txyA==}
+
   skin-tone@2.0.0:
     resolution: {integrity: sha512-kUMbT1oBJCpgrnKoSr0o6wPtvRWT9W9UKvGLwfJYO2WuahZRHOpEyL1ckyMGgMWh0UdpmaoFqKKD29WTomNEGA==}
     engines: {node: '>=8'}
@@ -1792,6 +1798,8 @@ snapshots:
       mri: 1.2.0
 
   semver@7.8.5: {}
+
+  sherpa-onnx@2.0.3: {}
 
   skin-tone@2.0.0:
     dependencies:

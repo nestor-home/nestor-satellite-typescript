@@ -4,9 +4,9 @@
  * Messages on the link, a WebSocket: one JSON envelope `{type, id, at, payload}` per text frame.
  *
  * The satellite sends `hello` (its manifest and token) first, then `ack`s, observations
- * (`observation.wake` and `observation.wake.cancelled` included), typed text, `update.status` and
- * `media.snapshot`; the core sends `welcome` and `intent.*` (`intent.media.*`, `intent.listen` and
- * `intent.sleep` included). Reading is strict about the messages this SDK knows (a malformed one is a
+ * (`observation.wake`, `observation.wake.cancelled` and `observation.wake_word` included), typed text,
+ * `update.status` and `media.snapshot`; the core sends `welcome` and `intent.*` (`intent.media.*`,
+ * `intent.listen`, `intent.sleep` and `intent.wake_word` included). Reading is strict about the messages this SDK knows (a malformed one is a
  * `ProtocolError`) and lenient about the ones it does not: an unknown type from a newer core is
  * returned as `null`, so it never breaks an older driver.
  *
@@ -37,6 +37,12 @@ export const MAX_SNAPSHOT = 4_000_000;
 export const MAX_SESSION_S = 3600;
 /** `observation.wake`: a wake word holds 1 to 64 characters. */
 export const MAX_WAKE_WORD = 64;
+/** `welcome.wake` and `intent.wake_word`: at most 10 other spellings of the word, each 1 to 64 characters. */
+export const MAX_WAKE_VARIANTS = 10;
+/** The sensitivity when nothing else says: the engine's own balance between false wakes and misses. */
+export const DEFAULT_WAKE_SENSITIVITY = 0.5;
+/** A dedicated model's format: free text, lower case (`livekit-v2`, `openwakeword`, a custom one). */
+export const WAKE_MODEL_FORMAT = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i;
 
 export interface Envelope<Type extends string, Payload> {
@@ -61,6 +67,15 @@ export type WakeMessage = Envelope<
   { readonly by: "word"; readonly word: string; readonly score: number } | { readonly by: Exclude<WakeBy, "word"> }
 >;
 export type WakeCancelledMessage = Envelope<"observation.wake.cancelled", Record<string, never>>;
+/** How the device listens for the household's word: by keywords, with a dedicated model, or not at all. */
+export const WAKE_ENGINES = ["keywords", "model", "none"] as const;
+export type WakeEngine = (typeof WAKE_ENGINES)[number];
+/** `observation.wake_word`: why a dedicated model could not be used holds 1 to 500 characters. */
+export const MAX_WAKE_ERROR = 500;
+export type WakeWordMessage = Envelope<
+  "observation.wake_word",
+  { readonly word: string; readonly engine: WakeEngine; readonly error?: string }
+>;
 export type TextInputMessage = Envelope<"input.text", { readonly text: string }>;
 /** Where the device's own software stands: `version` goes with every state but `current`. */
 export const UPDATE_STATES = ["current", "available", "installing", "failed"] as const;
@@ -79,6 +94,7 @@ export type SatelliteMessage =
   | SpeechActivityMessage
   | WakeMessage
   | WakeCancelledMessage
+  | WakeWordMessage
   | TextInputMessage
   | UpdateStatusMessage
   | MediaSnapshotMessage;
@@ -128,16 +144,46 @@ export function wake(by: WakeBy, word?: string, score?: number): WakeMessage {
     }
     return envelope("observation.wake", { by });
   }
-  const length = typeof word === "string" ? characters(word) : 0;
-  if (length === 0 || length > MAX_WAKE_WORD) {
-    throw new ProtocolError(`observation.wake: a wake word holds 1 to ${MAX_WAKE_WORD} characters`);
-  }
-  return envelope("observation.wake", { by, word: word as string, score: unit(score, "observation.wake.score") });
+  return envelope("observation.wake", {
+    by,
+    word: wakeWordText(word, "observation.wake.word"),
+    score: unit(score, "observation.wake.score"),
+  });
 }
 
 /** A person cut the device off while it was awake (W4). */
 export function wakeCancelled(): WakeCancelledMessage {
   return envelope("observation.wake.cancelled", {});
+}
+
+/**
+ * The household's word applied (W7): how the device listens for it now, and why a dedicated model the core gave
+ * could not be used (`null`: nothing went wrong, and the field is left out). `none`: it has no wake word engine.
+ */
+export function wakeWord(word: string, engine: WakeEngine, error: string | null): WakeWordMessage {
+  if (!WAKE_ENGINES.includes(engine)) {
+    throw new ProtocolError(`observation.wake_word: unknown engine ${JSON.stringify(engine)}`);
+  }
+  return envelope("observation.wake_word", {
+    word: wakeWordText(word, "observation.wake_word.word"),
+    engine,
+    ...(error === null ? {} : { error: bounded(error, MAX_WAKE_ERROR) }),
+  });
+}
+
+/** `text` cut to `max` characters (code points); empty, it is refused. */
+function bounded(text: string, max: number): string {
+  const all = [...text];
+  if (all.length === 0) throw new ProtocolError("observation.wake_word.error cannot be empty");
+  return all.length <= max ? text : `${all.slice(0, max - 1).join("")}…`;
+}
+
+function wakeWordText(word: unknown, where: string): string {
+  const length = typeof word === "string" ? characters(word) : 0;
+  if (length === 0 || length > MAX_WAKE_WORD) {
+    throw new ProtocolError(`${where}: a wake word holds 1 to ${MAX_WAKE_WORD} characters`);
+  }
+  return word as string;
 }
 
 /** What a person typed on the device: a turn of its room's conversation. */
@@ -195,6 +241,38 @@ export interface Welcome {
    * only serves the calls a person opens. `true` when the core does not say.
    */
   readonly voice: boolean;
+  /** The household's wake word, for a device allowed `audio.capture`; `null` when the core does not say. */
+  readonly wake: WakeSetting | null;
+}
+
+/** A model trained for the household's word, fetched from the core by its SHA-256. */
+export interface WakeModel {
+  /** 64 lowercase hex characters. */
+  readonly sha256: string;
+  /** Bytes. */
+  readonly size: number;
+  /** What kind of model it is (`WAKE_MODEL_FORMAT`): an engine registered for it loads it. */
+  readonly format: string;
+}
+
+/**
+ * The household's one wake word: its written variants, how easily it wakes, and the model trained for it if there
+ * is one.
+ */
+export interface WakeSetting {
+  /** As people say it: 1 to 64 characters. */
+  readonly word: string;
+  /** Other spellings that should wake it too ("Ritchie", "Richi"): up to 10, each 1 to 64 characters, unique. */
+  readonly variants: readonly string[];
+  /** From 0 to 1: higher wakes more easily (fewer misses, more false wakes); 0.5 by default. */
+  readonly sensitivity: number;
+  /** Absent when the household has none. */
+  readonly model?: WakeModel;
+}
+
+/** The household's word or its model changed (W7): listen for it from now on. Needs `audio.capture`. */
+export interface WakeWordIntent extends WakeSetting {
+  readonly type: "intent.wake_word";
 }
 
 export interface BehaviorIntent {
@@ -284,7 +362,8 @@ export type Intent =
   | TextIntent
   | UpdateIntent
   | MediaIntent
-  | WakeIntent;
+  | WakeIntent
+  | WakeWordIntent;
 export type CoreMessage = Welcome | Intent;
 
 export interface Received {
@@ -312,8 +391,13 @@ export function parse(data: unknown): Received {
 function read(type: string, payload: Record<string, unknown>): CoreMessage | null {
   switch (type) {
     case "welcome": {
-      exactKeys(payload, ["device_id", "room", "capabilities", "voice"], ["device_id", "room", "capabilities"], type);
-      const { device_id, room, capabilities, voice } = payload;
+      exactKeys(
+        payload,
+        ["device_id", "room", "capabilities", "voice", "wake"],
+        ["device_id", "room", "capabilities"],
+        type,
+      );
+      const { device_id, room, capabilities, voice, wake } = payload;
       if (typeof device_id !== "string" || typeof room !== "string") {
         throw new ProtocolError("welcome: device_id and room must be strings");
       }
@@ -322,8 +406,17 @@ function read(type: string, payload: Record<string, unknown>): CoreMessage | nul
       }
       if (voice !== undefined && typeof voice !== "boolean")
         throw new ProtocolError("welcome: voice must be a boolean");
-      return { type, deviceId: device_id, room, capabilities: new Set(capabilities), voice: voice ?? true };
+      return {
+        type,
+        deviceId: device_id,
+        room,
+        capabilities: new Set(capabilities),
+        voice: voice ?? true,
+        wake: wake === undefined ? null : wakeSetting(wake, `${type}.wake`),
+      };
     }
+    case "intent.wake_word":
+      return { type, ...wakeSetting(payload, type) };
     case "intent.behavior": {
       exactKeys(payload, ["behavior"], ["behavior"], type);
       return { type, behavior: member(BEHAVIORS, payload.behavior, `${type}.behavior`) };
@@ -374,6 +467,33 @@ function read(type: string, payload: Record<string, unknown>): CoreMessage | nul
     default:
       return null;
   }
+}
+
+function wakeSetting(value: unknown, where: string): WakeSetting {
+  const setting = record(value, where);
+  exactKeys(setting, ["word", "variants", "sensitivity", "model"], ["word", "variants", "sensitivity"], where);
+  const word = wakeWordText(setting.word, `${where}.word`);
+  const { variants } = setting;
+  if (!isStrings(variants) || variants.length > MAX_WAKE_VARIANTS || new Set(variants).size !== variants.length) {
+    throw new ProtocolError(`${where}.variants: up to ${MAX_WAKE_VARIANTS} different strings`);
+  }
+  for (const [i, variant] of variants.entries()) wakeWordText(variant, `${where}.variants[${i}]`);
+  const sensitivity = unit(setting.sensitivity, `${where}.sensitivity`);
+  if (setting.model === undefined) return { word, variants, sensitivity }; // never null: an unset field is absent
+  const model = record(setting.model, `${where}.model`);
+  exactKeys(model, ["sha256", "size", "format"], ["sha256", "size", "format"], `${where}.model`);
+  const { sha256, size } = model;
+  if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256)) {
+    throw new ProtocolError(`${where}.model.sha256 must be 64 lowercase hex characters`);
+  }
+  if (typeof size !== "number" || !Number.isInteger(size) || size < 1) {
+    throw new ProtocolError(`${where}.model.size must be a positive integer`);
+  }
+  const { format } = model;
+  if (typeof format !== "string" || !WAKE_MODEL_FORMAT.test(format)) {
+    throw new ProtocolError(`${where}.model.format must match ${WAKE_MODEL_FORMAT.source}`);
+  }
+  return { word, variants, sensitivity, model: { sha256, size, format } };
 }
 
 function session(value: unknown, where: string): string {

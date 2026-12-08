@@ -26,6 +26,11 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The keyword spotter's tests run on its default model, downloaded once (the key is its SHA-256, pinned in src/keywords).
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/nestor-satellite
+          key: keywords-model-f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test

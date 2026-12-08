@@ -30,6 +30,11 @@
  * Nestor cannot be reached, a device with a speaker says so with the bundled voice. A `vad` declares
  * `audio.speech_activity`: asleep, the device says when people speak, sending no sound.
  *
+ * The household has one wake word, given in `welcome.wake` and again in `intent.wake_word` when it changes (W7):
+ * the satellite hands it to its `wakeWord` engine, with the model trained for it when the engine can load one
+ * (fetched from `GET /satellites/{device_id}/wake-model/{sha256}` and its SHA-256 checked), and says how it
+ * listens in `observation.wake_word` (`none` without an engine). The `word` option is listened for until then.
+ *
  * An `updater` declares `device.update`: once welcomed with it allowed, the satellite says where its
  * software stands and installs the newer version it found when a person asks (`./update.ts`).
  *
@@ -75,16 +80,39 @@ import {
 import { Backoff, sleep } from "./time.js";
 import type { TokenStore } from "./tokens.js";
 import { SoftwareUpdates, UPDATE_CHECK_MS, type Updater } from "./update.js";
-import { type VoiceActivity, WakeGate, type WakeWord, type Waking } from "./wake.js";
+import { type VoiceActivity, WakeGate, type WakeModelFile, type WakeWord, type Waking } from "./wake.js";
 import {
+  DEFAULT_WAKE_SENSITIVITY,
   hello,
   type MediaIntent,
   parseAnswer,
   personDetected,
   type SatelliteMessage,
   textInput,
+  type WakeEngine,
+  type WakeModel,
+  type WakeSetting,
   type Welcome,
+  wakeWord,
 } from "./wire.js";
+
+/** How the engine listens for the household's word; `retry`: something failed that may work next time. */
+interface Listening {
+  readonly setting: WakeSetting;
+  readonly engine: WakeEngine;
+  readonly error: string | null;
+  readonly retry: boolean;
+}
+
+function sameSetting(a: WakeSetting, b: WakeSetting): boolean {
+  return (
+    a.word === b.word &&
+    a.sensitivity === b.sensitivity &&
+    a.variants.length === b.variants.length &&
+    a.variants.every((variant, i) => variant === b.variants[i]) &&
+    (a.model?.sha256 ?? null) === (b.model?.sha256 ?? null)
+  );
+}
 
 /** An observation the device did not declare, or the household did not allow. */
 export class CapabilityNotAllowed extends ProtocolError {
@@ -162,10 +190,19 @@ export interface SatelliteOptions {
    */
   readonly voice?: Voice;
   /**
-   * Listens for a word on the device, in the voice's microphone: woken by it, the device sends its
-   * microphone to the core. This SDK bundles no engine.
+   * Listens for the household's word on the device, in the voice's microphone: woken by it, the device
+   * sends its microphone to the core. In Node, `keywordWakeWord()` (`@nestor-home/satellite/keywords`).
    */
   readonly wakeWord?: WakeWord;
+  /**
+   * What the `wakeWord` engine listens for until the core gives the household's word (before pairing, or with no
+   * core): a word, its variants (none by default) and its sensitivity (0.5 by default).
+   */
+  readonly listenFor?: {
+    readonly word: string;
+    readonly variants?: readonly string[];
+    readonly sensitivity?: number;
+  };
   /**
    * Tells speech from silence on the device, in the voice's microphone: declares
    * `audio.speech_activity` (asleep, it says when people speak, sending no sound), and lets the
@@ -291,6 +328,10 @@ export class Satellite {
   private sender: ((message: SatelliteMessage) => boolean) | null = null;
   private running = false;
   private paired = false;
+  /** The household's word, applied one setting after the other. */
+  private wakeWords: Promise<void> = Promise.resolve();
+  /** What the engine listens for now, and how; `null` before the first word. */
+  private listening: Listening | null = null;
 
   constructor(options: SatelliteOptions) {
     this.options = options;
@@ -386,6 +427,11 @@ export class Satellite {
     this.running = true;
     const hearing = new AbortController();
     const heard = this.gate === null ? Promise.resolve() : this.hear(this.gate, hearing.signal);
+    const own = this.options.listenFor;
+    if (own !== undefined && this.listening === null) {
+      const { word, variants = [], sensitivity = DEFAULT_WAKE_SENSITIVITY } = own;
+      this.applyWakeWord({ word, variants, sensitivity }, null);
+    }
     try {
       const backoff = new Backoff(this.backoff);
       while (!signal?.aborted) {
@@ -603,6 +649,7 @@ export class Satellite {
       update,
       media,
       gate?.handle.bind(gate),
+      (setting) => this.applyWakeWord(setting, token),
     );
     socket.onopen = () => {
       this.connections += 1;
@@ -620,6 +667,7 @@ export class Satellite {
       this.sender = send;
       this.logger.info(`welcomed in ${this.welcome?.room ?? "?"}`);
       this.call(() => this.body.connected?.(true));
+      if (this.welcome?.wake) this.applyWakeWord(this.welcome.wake, token);
       const { voice, camera, onMedia } = this.options;
       if (camera !== undefined && url.startsWith("ws:") && !this.welcome?.capabilities.has(VIDEO_CAPTURE)) {
         this.logger.warn(this.messages.format("link-insecure")); // M7: the device does not film
@@ -677,6 +725,71 @@ export class Satellite {
       await (await sessions)?.close();
       if (welcomed) this.call(() => this.body.connected?.(false));
     }
+  }
+
+  /**
+   * Listen for the household's word (W7), after the settings given before; given by the core (`token`), say how
+   * in `observation.wake_word`. The same setting as now is not loaded again, only said, unless something failed
+   * that may work this time (fetching or loading the model, the engine itself).
+   */
+  private applyWakeWord(setting: WakeSetting, token: string | null): void {
+    this.wakeWords = this.wakeWords.then(async () => {
+      const now = this.listening;
+      const same = now !== null && !now.retry && sameSetting(now.setting, setting);
+      const applied = same ? now : await this.engineFor(setting, token);
+      this.listening = applied;
+      if (applied.error !== null) {
+        const { engine, error } = applied;
+        this.logger.warn(this.messages.format("wake-word-failed", { word: setting.word, engine, error }));
+      } else if (!same && applied.engine !== "none") {
+        this.logger.info(this.messages.format("wake-word-listening", { word: setting.word }));
+      }
+      if (token !== null) this.offer(AUDIO_CAPTURE, wakeWord(setting.word, applied.engine, applied.error));
+    });
+  }
+
+  /** The engine set to `setting`: with its model when it can load one, by keywords otherwise; `none` without one. */
+  private async engineFor(setting: WakeSetting, token: string | null): Promise<Listening> {
+    const { model, ...request } = setting;
+    const engine = this.options.wakeWord;
+    let error: string | null = null;
+    let retry = false;
+    const applied = (how: WakeEngine) => ({ setting, engine: how, error, retry });
+    if (engine === undefined) return applied("none");
+    if (model !== undefined && token !== null) {
+      if (engine.formats?.includes(model.format)) {
+        try {
+          return applied(await engine.listen({ ...request, model: await this.wakeModel(model, token) }));
+        } catch (failure) {
+          error = describe(failure);
+          retry = true;
+        }
+      } else {
+        error = `this device cannot load ${model.format} models`;
+      }
+    }
+    try {
+      return applied(await engine.listen(request));
+    } catch (failure) {
+      const why = `the wake word engine failed: ${describe(failure)}`;
+      error = error === null ? why : `${error}; ${why}`;
+      retry = true;
+      return applied("none");
+    }
+  }
+
+  /** The household's model, fetched as the paired device; rejects unless it is exactly the file described. */
+  private async wakeModel(model: WakeModel, token: string): Promise<WakeModelFile> {
+    const url = `${this.core}/satellites/${encodeURIComponent(this.manifest.device.id)}/wake-model/${model.sha256}`;
+    const response = await this.http(url, { headers: { authorization: `Bearer ${token}` } });
+    if (!response.ok) throw new HttpError(response.status, `the model could not be fetched: HTTP ${response.status}`);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const sha256 = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    if (bytes.length !== model.size || sha256 !== model.sha256) {
+      throw new Error(`the model fetched is not the one described (SHA-256 ${sha256}, ${bytes.length} bytes)`);
+    }
+    return { format: model.format, sha256, bytes };
   }
 
   /** Say where the software stands now, then once a day while the link is up (U1). */

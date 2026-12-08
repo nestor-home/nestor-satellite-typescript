@@ -61,6 +61,10 @@ it("knows every value the core may send", () => {
   expect(field("update.status.json", "state")).toEqual({ enum: [...wire.UPDATE_STATES] });
   expect(field("observation.wake.json", "by")).toEqual({ enum: [...wire.WAKE_BY] });
   expect(field("intent.sleep.json", "reason")).toEqual({ enum: [...wire.SLEEP_REASONS] });
+  expect(field("observation.wake_word.json", "engine")).toEqual({ enum: [...wire.WAKE_ENGINES] });
+  const model = field("intent.wake_word.json", "model") as { properties?: { format: unknown } };
+  expect(model.properties?.format).toMatchObject({ pattern: wire.WAKE_MODEL_FORMAT.source });
+  expect(field("intent.wake_word.json", "variants")).toMatchObject({ maxItems: wire.MAX_WAKE_VARIANTS });
 });
 
 it("knows every message type of the protocol", () => {
@@ -79,12 +83,14 @@ it("knows every message type of the protocol", () => {
     "intent.sleep.json",
     "intent.text.json",
     "intent.update.json",
+    "intent.wake_word.json",
     "manifest.json",
     "media.snapshot.json",
     "observation.person.detected.json",
     "observation.speech.activity.json",
     "observation.wake.cancelled.json",
     "observation.wake.json",
+    "observation.wake_word.json",
     "pairing.enrollment.json",
     "pairing.error.json",
     "pairing.request.json",
@@ -113,6 +119,9 @@ describe("what the SDK sends follows the schema", () => {
     ["observation.wake by hand", wire.wake("manual")],
     ["observation.wake to listen", wire.wake("listen")],
     ["observation.wake.cancelled", wire.wakeCancelled()],
+    ["observation.wake_word by keywords", wire.wakeWord("Nestor", "keywords", null)],
+    ["observation.wake_word without an engine", wire.wakeWord("Nestor", "none", null)],
+    ["observation.wake_word with a long error", wire.wakeWord("Nestor", "keywords", "é".repeat(600))],
     ["update.status current", wire.updateStatus("current")],
     ["update.status available", wire.updateStatus("available", "0.6.0")],
     ["update.status failed", wire.updateStatus("failed", "0.6.0")],
@@ -152,6 +161,28 @@ describe("what the schema allows the core to send, the SDK reads", () => {
     { type: "intent.listen", id: "m-14", at, payload: {} },
     { type: "intent.sleep", id: "m-15", at, payload: { reason: "answered" } },
     { type: "intent.sleep", id: "m-16", at, payload: { reason: "no_speech" } },
+    {
+      type: "welcome",
+      id: "m-17",
+      at,
+      payload: {
+        device_id: "a",
+        room: "r",
+        capabilities: ["audio.capture"],
+        wake: { word: "Nestor", variants: [], sensitivity: 0.5 },
+      },
+    },
+    {
+      type: "intent.wake_word",
+      id: "m-18",
+      at,
+      payload: {
+        word: "Richie",
+        variants: ["Ritchie", "Richi"],
+        sensitivity: 0.7,
+        model: { sha256: "0".repeat(64), size: 1024, format: "livekit-v2" },
+      },
+    },
   ])("$type ($id)", (message) => {
     validate(message, `${message.type}.json`);
     expect(wire.parse(message).message?.type).toBe(message.type);
