@@ -8,7 +8,12 @@ it.skipIf(noChromium)("a headless Chromium tab that talks aloud is conformant", 
   expect(output).toContain("PASS  keeps polling after a pending identify (I1)");
   expect(output).toContain("PASS  acknowledges intent.identify within 1 s");
   expect(output).toContain("PASS  receives the core's audio (A1, A2)");
-  expect(output).toMatch(/^PASS .*sends its microphone audio/m);
+  expect(output).toContain("PASS  sends only silence before it is woken (W1)");
+  expect(output).toContain("PASS  ignores intent.listen when it has not just played the core's voice (W5)");
+  expect(output).toContain(
+    "PASS  confirms intent.listen right after the core's voice and sends its microphone audio (A1, W5)",
+  );
+  expect(output).toContain("PASS  sends only silence again once told to sleep (W4)");
   expect(output).toContain("PASS  offers no audio when audio is not allowed (A1)");
   expect(output).toContain("PASS  sends its microphone in a call (M1)");
   expect(output).toContain("PASS  ends the session when told (M2)");

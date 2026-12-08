@@ -21,7 +21,12 @@ it("the Node CLI, a speaker that also writes, without a body, is conformant", as
   ]);
   expect(output).not.toMatch(/^FAIL/m);
   expect(output).toContain("PASS  receives the core's audio (A1, A2)");
-  expect(output).toMatch(/^PASS .*sends its microphone audio/m);
+  expect(output).toContain("PASS  sends only silence before it is woken (W1)");
+  expect(output).toContain("PASS  ignores intent.listen when it has not just played the core's voice (W5)");
+  expect(output).toContain(
+    "PASS  confirms intent.listen right after the core's voice and sends its microphone audio (A1, W5)",
+  );
+  expect(output).toContain("PASS  sends only silence again once told to sleep (W4)");
   expect(output).toContain("PASS  acknowledges intent.text within 1 s");
   expect(output).toContain("PASS  reconnects with the same token after the core closes its link (L5)");
   expect(output).toContain("PASS  forgets a refused token and pairs again (L2, P8)");
