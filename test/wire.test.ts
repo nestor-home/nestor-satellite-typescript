@@ -101,7 +101,7 @@ describe("reading the core", () => {
       session: "s-1",
     });
     expect(wire.parse(of("intent.media.snapshot", {})).message).toEqual({ type: "intent.media.snapshot" });
-    const model = { sha256: "a".repeat(64), size: 210_000, format: "livekit-wakeword" };
+    const model = { sha256: "a".repeat(64), size: 210_000, format: "openwakeword" };
     expect(
       wire.parse(of("welcome", { device_id: "a", room: "r", capabilities: [], wake: { word: "Nestor", model: null } }))
         .message,
@@ -109,7 +109,7 @@ describe("reading the core", () => {
     expect(wire.parse(of("intent.wake_word", { word: "Hey Nestor", model })).message).toEqual({
       type: "intent.wake_word",
       word: "Hey Nestor",
-      model: { sha256: "a".repeat(64), size: 210_000, format: "livekit-wakeword" },
+      model: { sha256: "a".repeat(64), size: 210_000, format: "openwakeword" },
     });
   });
 
@@ -170,11 +170,11 @@ describe("reading the core", () => {
     ["an empty wake word", of("intent.wake_word", { word: "", model: null })],
     [
       "a model digest in uppercase",
-      of("intent.wake_word", { word: "N", model: { sha256: "A".repeat(64), size: 1, format: "livekit-wakeword" } }),
+      of("intent.wake_word", { word: "N", model: { sha256: "A".repeat(64), size: 1, format: "openwakeword" } }),
     ],
     [
       "a model of no bytes",
-      of("intent.wake_word", { word: "N", model: { sha256: "a".repeat(64), size: 0, format: "livekit-wakeword" } }),
+      of("intent.wake_word", { word: "N", model: { sha256: "a".repeat(64), size: 0, format: "openwakeword" } }),
     ],
     [
       "a model format it does not know",

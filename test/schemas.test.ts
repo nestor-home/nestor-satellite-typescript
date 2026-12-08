@@ -170,7 +170,7 @@ describe("what the schema allows the core to send, the SDK reads", () => {
       type: "intent.wake_word",
       id: "m-18",
       at,
-      payload: { word: "Nestor", model: { sha256: "0".repeat(64), size: 1024, format: "livekit-wakeword" } },
+      payload: { word: "Nestor", model: { sha256: "0".repeat(64), size: 1024, format: "openwakeword" } },
     },
   ])("$type ($id)", (message) => {
     validate(message, `${message.type}.json`);

@@ -62,7 +62,7 @@
                     },
                     "format": {
                       "enum": [
-                        "livekit-wakeword"
+                        "openwakeword"
                       ]
                     }
                   },

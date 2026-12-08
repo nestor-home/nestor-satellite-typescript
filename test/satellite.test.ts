@@ -1000,13 +1000,13 @@ describe("the household's wake word (W7)", () => {
   const MODEL_BYTES = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
   /** `MODEL_BYTES`' SHA-256. */
   const DIGEST = createHash("sha256").update(MODEL_BYTES).digest("hex");
-  const described = (sha256 = DIGEST, size = MODEL_BYTES.length) => ({ sha256, size, format: "livekit-wakeword" });
+  const described = (sha256 = DIGEST, size = MODEL_BYTES.length) => ({ sha256, size, format: "openwakeword" });
 
   /** An engine that records what it was asked to listen for; it loads models only when `models` lists them. */
   class RecordingEngine implements WakeWord {
     readonly asked: { word: string; model: WakeModelFile | undefined }[] = [];
     constructor(
-      readonly models: readonly "livekit-wakeword"[] = [],
+      readonly models: readonly "openwakeword"[] = [],
       private readonly fails: (model: WakeModelFile | undefined) => boolean = () => false,
     ) {}
     async listen(word: string, model?: WakeModelFile): Promise<"keywords" | "model"> {
@@ -1066,11 +1066,11 @@ describe("the household's wake word (W7)", () => {
   });
 
   it("fetches the household's model as the paired device and hands it, checked, to an engine that loads it", async () => {
-    const engine = new RecordingEngine(["livekit-wakeword"]);
+    const engine = new RecordingEngine(["openwakeword"]);
     const { core, link, tokens } = await welcomed({ wakeWord: engine }, { word: "Nestor", model: described() });
     expect(await said(link)).toEqual({ word: "Nestor", engine: "model", error: null });
     expect(engine.asked).toEqual([
-      { word: "Nestor", model: { format: "livekit-wakeword", sha256: DIGEST, bytes: MODEL_BYTES } },
+      { word: "Nestor", model: { format: "openwakeword", sha256: DIGEST, bytes: MODEL_BYTES } },
     ]);
     const token = await tokens.load(core.url, DEVICE.id);
     expect(core.modelFetches).toEqual([{ sha256: DIGEST, authorization: `Bearer ${token}` }]);
@@ -1083,7 +1083,7 @@ describe("the household's wake word (W7)", () => {
     ["of another size", described(DIGEST, 9), [DIGEST, MODEL_BYTES], /not the one described/],
     ["that the core does not serve", described(other), [DIGEST, MODEL_BYTES], /HTTP 404/],
   ] as const)("never uses a model %s: it says why and listens by keywords", async (_case, model, served, why) => {
-    const engine = new RecordingEngine(["livekit-wakeword"]);
+    const engine = new RecordingEngine(["openwakeword"]);
     const { link, warnings } = await welcomed({ wakeWord: engine }, { word: "Nestor", model }, [...served]);
     expect(await said(link)).toMatchObject({ word: "Nestor", engine: "keywords", error: expect.stringMatching(why) });
     expect(engine.asked).toEqual([{ word: "Nestor", model: undefined }]);
@@ -1096,7 +1096,7 @@ describe("the household's wake word (W7)", () => {
     expect(await said(link)).toEqual({
       word: "Nestor",
       engine: "keywords",
-      error: "this device cannot load livekit-wakeword models",
+      error: "this device cannot load openwakeword models",
     });
     expect(core.modelFetches).toEqual([]);
   });
@@ -1109,7 +1109,7 @@ describe("the household's wake word (W7)", () => {
       return said(again);
     };
     const missing = { word: "Nestor", model: described("0".repeat(64)) };
-    const loading = new RecordingEngine(["livekit-wakeword"]);
+    const loading = new RecordingEngine(["openwakeword"]);
     const first = await welcomed({ wakeWord: loading }, missing);
     await said(first.link);
     expect(await relink(first.core, first.link, missing)).toMatchObject({ engine: "keywords" });
@@ -1120,13 +1120,13 @@ describe("the household's wake word (W7)", () => {
     await said(second.link);
     expect(await relink(second.core, second.link, { word: "Nestor", model: described() })).toMatchObject({
       engine: "keywords",
-      error: "this device cannot load livekit-wakeword models",
+      error: "this device cannot load openwakeword models",
     });
     expect(keywords.asked).toHaveLength(1);
   });
 
   it("listens by keywords when its engine fails to load the model", async () => {
-    const engine = new RecordingEngine(["livekit-wakeword"], (model) => model !== undefined);
+    const engine = new RecordingEngine(["openwakeword"], (model) => model !== undefined);
     const { link } = await welcomed({ wakeWord: engine }, { word: "Nestor", model: described() });
     expect(await said(link)).toEqual({ word: "Nestor", engine: "keywords", error: "the engine broke" });
   });

@@ -240,7 +240,7 @@ export interface Welcome {
 }
 
 /** The formats of a dedicated wake word model. */
-export const WAKE_MODEL_FORMATS = ["livekit-wakeword"] as const;
+export const WAKE_MODEL_FORMATS = ["openwakeword"] as const;
 export type WakeModelFormat = (typeof WAKE_MODEL_FORMATS)[number];
 
 /** A model trained for the household's word, fetched from the core by its SHA-256. */
