@@ -239,13 +239,18 @@ function vocabulary(tokens: string): ReadonlySet<string> {
 }
 
 /**
- * `word` in the model's pieces, each word marked as one, cut longest piece first, accents dropped (NFD, combining
- * marks removed), upper case: "Hey Jarvis" is `▁HE Y ▁JA R VI S` for the GigaSpeech model.
+ * `word` in the model's pieces: accents dropped (NFD, combining marks removed), upper case, each word (between spaces
+ * and punctuation other than an apostrophe: "Jean-Luc" is two) marked as one and cut longest piece first: "Hey
+ * Jarvis" is `▁HE Y ▁JA R VI S` for the GigaSpeech model.
  */
 function spell(word: string, known: ReadonlySet<string>): string {
-  const plain = word.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase().trim();
+  const plain = word
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[^\p{L}\p{N}']/gu, " ")
+    .toUpperCase();
   const pieces: string[] = [];
-  for (const part of plain.split(/\s+/)) {
+  for (const part of plain.split(" ").filter(Boolean)) {
     let rest = `${WORD_START}${part}`;
     while (rest.length > 0) {
       let end = rest.length;
@@ -255,6 +260,7 @@ function spell(word: string, known: ReadonlySet<string>): string {
       rest = rest.slice(end);
     }
   }
+  if (pieces.length === 0) throw new Error(`the keyword spotting model cannot spell "${word}"`);
   return pieces.join(" ");
 }
 

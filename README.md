@@ -80,7 +80,8 @@ engine, nothing in the protocol nor in Nestor. No engine for a dedicated model i
 
 In Node, `keywordWakeWord()` (`@nestor-home/satellite/keywords`, with the optional `sherpa-onnx`
 package) is the keywords engine. It is keyword spotting, not transcription: the word and each
-variant are spelled into the model's pieces (accents dropped, upper case, longest piece first), and
+variant are spelled into the model's pieces (accents dropped, upper case, split into words at spaces
+and at punctuation other than an apostrophe, longest piece first), and
 the decoder searches the sound for those sequences only, so any word the model can spell works with
 no training and nothing else is ever recognised. The sensitivity `s` sets each keyword's boosting
 score and trigger threshold, by the same formula in every Nestor SDK (`keywordTuning`):

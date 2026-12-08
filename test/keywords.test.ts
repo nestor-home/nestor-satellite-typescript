@@ -85,11 +85,14 @@ it("hands sherpa-onnx one line per spelling, each with its boost, threshold and 
   const warnings: string[] = [];
   const logger = { debug() {}, info() {}, warn: (line: string) => warnings.push(line) };
   const word = keywordWakeWord({ folder, sherpa, logger, messages: new Messages("fr") });
-  // A variant spelled as the word itself is said once; one the model cannot spell is left out.
-  await word.listen({ word: "Richie", variants: ["Ritchie", "Rïchie", "Ri4"], sensitivity: 0.3 });
+  // A variant spelled as the word itself is said once; punctuation but an apostrophe splits words ("Ri-Nestor" is
+  // two); one the model cannot spell is left out.
+  const variants = ["Ritchie", "Rïchie", "Ri-Nestor", "Ri4"];
+  await word.listen({ word: "Richie", variants, sensitivity: 0.3 });
   expect(configs[0]?.keywordsBuf.split("\n")).toEqual([
     "▁RI CH IE :0.800 #0.330 @Richie",
     "▁RI T CH IE :0.800 #0.330 @Richie",
+    "▁RI ▁NE S TOR :0.800 #0.330 @Richie",
   ]);
   expect(warnings).toEqual([expect.stringMatching(/^« Ri4 » n'est pas écouté : le modèle de mots-clés ne sait pas/)]);
 });
