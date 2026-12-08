@@ -337,6 +337,18 @@ describe("aloud", () => {
     expect(run.satellite.audioConnections).toBe(1);
   });
 
+  it("forgets its token and pairs again when the audio offer's token is refused", async () => {
+    const { voice, core } = await voiced();
+    const { codes } = await start([], { voice }, core);
+    const link = await core.links.next();
+    core.revoke(DEVICE.id); // after the link's hello, before the audio offer
+    link.welcome([AUDIO_PLAYBACK]);
+    const second = await greet(core, []);
+    expect(core.offers.map((offer) => offer.authorization)).toEqual(["Bearer nst1_token-1"]);
+    expect(codes).toHaveLength(2);
+    expect((second.hello.payload as { token: string }).token).toBe("nst1_token-2");
+  });
+
   it("offers no audio, and never opens the microphone, when audio is not allowed", async () => {
     const { voice, core } = await voiced();
     const { satellite } = await start([], { voice }, core);
