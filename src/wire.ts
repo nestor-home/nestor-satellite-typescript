@@ -74,7 +74,7 @@ export type WakeEngine = (typeof WAKE_ENGINES)[number];
 export const MAX_WAKE_ERROR = 500;
 export type WakeWordMessage = Envelope<
   "observation.wake_word",
-  { readonly word: string; readonly engine: WakeEngine; readonly error: string | null }
+  { readonly word: string; readonly engine: WakeEngine; readonly error?: string }
 >;
 export type TextInputMessage = Envelope<"input.text", { readonly text: string }>;
 /** Where the device's own software stands: `version` goes with every state but `current`. */
@@ -158,7 +158,7 @@ export function wakeCancelled(): WakeCancelledMessage {
 
 /**
  * The household's word applied (W7): how the device listens for it now, and why a dedicated model the core gave
- * could not be used (`null`: nothing went wrong). `none`: it has no wake word engine.
+ * could not be used (`null`: nothing went wrong, and the field is left out). `none`: it has no wake word engine.
  */
 export function wakeWord(word: string, engine: WakeEngine, error: string | null): WakeWordMessage {
   if (!WAKE_ENGINES.includes(engine)) {
@@ -167,7 +167,7 @@ export function wakeWord(word: string, engine: WakeEngine, error: string | null)
   return envelope("observation.wake_word", {
     word: wakeWordText(word, "observation.wake_word.word"),
     engine,
-    error: error === null ? null : bounded(error, MAX_WAKE_ERROR),
+    ...(error === null ? {} : { error: bounded(error, MAX_WAKE_ERROR) }),
   });
 }
 
@@ -266,7 +266,8 @@ export interface WakeSetting {
   readonly variants: readonly string[];
   /** From 0 to 1: higher wakes more easily (fewer misses, more false wakes); 0.5 by default. */
   readonly sensitivity: number;
-  readonly model: WakeModel | null;
+  /** Absent when the household has none. */
+  readonly model?: WakeModel;
 }
 
 /** The household's word or its model changed (W7): listen for it from now on. Needs `audio.capture`. */
@@ -470,8 +471,7 @@ function read(type: string, payload: Record<string, unknown>): CoreMessage | nul
 
 function wakeSetting(value: unknown, where: string): WakeSetting {
   const setting = record(value, where);
-  const keys = ["word", "variants", "sensitivity", "model"];
-  exactKeys(setting, keys, keys, where);
+  exactKeys(setting, ["word", "variants", "sensitivity", "model"], ["word", "variants", "sensitivity"], where);
   const word = wakeWordText(setting.word, `${where}.word`);
   const { variants } = setting;
   if (!isStrings(variants) || variants.length > MAX_WAKE_VARIANTS || new Set(variants).size !== variants.length) {
@@ -479,7 +479,7 @@ function wakeSetting(value: unknown, where: string): WakeSetting {
   }
   for (const [i, variant] of variants.entries()) wakeWordText(variant, `${where}.variants[${i}]`);
   const sensitivity = unit(setting.sensitivity, `${where}.sensitivity`);
-  if (setting.model === null) return { word, variants, sensitivity, model: null };
+  if (setting.model === undefined) return { word, variants, sensitivity }; // never null: an unset field is absent
   const model = record(setting.model, `${where}.model`);
   exactKeys(model, ["sha256", "size", "format"], ["sha256", "size", "format"], `${where}.model`);
   const { sha256, size } = model;

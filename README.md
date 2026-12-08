@@ -68,7 +68,9 @@ bundled voice. See [Waking](https://nestorhome.dev/docs/satellites/protocol/) in
 A household has one wake word, set in Nestor, with its written variants (other spellings that should
 wake it too) and a sensitivity from 0 to 1 (higher: fewer misses, more false wakes). The SDK hands all
 three to the engine whenever Nestor gives or changes them, and tells Nestor how the device listens (by
-keywords, with a model trained for the word, or not at all). `listenFor` is what the engine listens
+keywords, with a model trained for the word, or not at all). As everywhere in the protocol, an unset
+field is absent, never `null`: no `model` without one, no `error` in `observation.wake_word` when
+nothing went wrong. `listenFor` is what the engine listens
 for until Nestor gives its own.
 
 Engines register by the format of the model they load: `wakeWords({ keywords, models })` is one

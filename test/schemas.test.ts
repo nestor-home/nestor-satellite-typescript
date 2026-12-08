@@ -62,8 +62,8 @@ it("knows every value the core may send", () => {
   expect(field("observation.wake.json", "by")).toEqual({ enum: [...wire.WAKE_BY] });
   expect(field("intent.sleep.json", "reason")).toEqual({ enum: [...wire.SLEEP_REASONS] });
   expect(field("observation.wake_word.json", "engine")).toEqual({ enum: [...wire.WAKE_ENGINES] });
-  const model = field("intent.wake_word.json", "model") as { anyOf: { properties?: { format: unknown } }[] };
-  expect(model.anyOf[1]?.properties?.format).toMatchObject({ pattern: wire.WAKE_MODEL_FORMAT.source });
+  const model = field("intent.wake_word.json", "model") as { properties?: { format: unknown } };
+  expect(model.properties?.format).toMatchObject({ pattern: wire.WAKE_MODEL_FORMAT.source });
   expect(field("intent.wake_word.json", "variants")).toMatchObject({ maxItems: wire.MAX_WAKE_VARIANTS });
 });
 
@@ -169,7 +169,7 @@ describe("what the schema allows the core to send, the SDK reads", () => {
         device_id: "a",
         room: "r",
         capabilities: ["audio.capture"],
-        wake: { word: "Nestor", variants: [], sensitivity: 0.5, model: null },
+        wake: { word: "Nestor", variants: [], sensitivity: 0.5 },
       },
     },
     {

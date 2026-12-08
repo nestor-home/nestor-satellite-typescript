@@ -111,7 +111,7 @@ describe("reading the core", () => {
       session: "s-1",
     });
     expect(wire.parse(of("intent.media.snapshot", {})).message).toEqual({ type: "intent.media.snapshot" });
-    const wake = { word: "Nestor", variants: [], sensitivity: 0.5, model: null };
+    const wake = { word: "Nestor", variants: [], sensitivity: 0.5 }; // no model: the field is absent
     expect(wire.parse(of("welcome", { device_id: "a", room: "r", capabilities: [], wake })).message).toMatchObject({
       wake,
     });
@@ -174,7 +174,8 @@ describe("reading the core", () => {
     ["an empty session", of("intent.media.close", { session: "" })],
     ["a snapshot with a payload", of("intent.media.snapshot", { size: 2 })],
     ["a listen with a payload", of("intent.listen", { seconds: 3 })],
-    ["a wake word without its variants", of("intent.wake_word", { word: "N", sensitivity: 0.5, model: null })],
+    ["a wake word without its variants", of("intent.wake_word", { word: "N", sensitivity: 0.5 })],
+    ["a model that is null rather than absent", of("intent.wake_word", wakeSetting({ model: null }))],
     ["an empty wake word", of("intent.wake_word", wakeSetting({ word: "" }))],
     ["an empty variant", of("intent.wake_word", wakeSetting({ variants: [""] }))],
     ["the same variant twice", of("intent.wake_word", wakeSetting({ variants: ["Richi", "Richi"] }))],

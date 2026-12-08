@@ -1007,7 +1007,6 @@ describe("the household's wake word (W7)", () => {
     word: "Nestor",
     variants: [],
     sensitivity: 0.5,
-    model: null,
     ...changed,
   });
 
@@ -1052,14 +1051,14 @@ describe("the household's wake word (W7)", () => {
   it("listens for the word, variants and sensitivity of the welcome, then of each intent.wake_word, and says how", async () => {
     const engine = new RecordingEngine();
     const { link } = await welcomed({ wakeWord: engine }, setting());
-    expect(await said(link)).toEqual({ word: "Nestor", engine: "keywords", error: null });
+    expect(await said(link)).toEqual({ word: "Nestor", engine: "keywords" });
     link.send(message("intent.wake_word", setting({ word: "Richie", variants: ["Ritchie", "Richi"] }), "w-1"));
     expect((await link.nextOfType("ack")).payload).toEqual({ of: "w-1" });
-    expect(await said(link)).toEqual({ word: "Richie", engine: "keywords", error: null });
+    expect(await said(link)).toEqual({ word: "Richie", engine: "keywords" });
     link.send(
       message("intent.wake_word", setting({ word: "Richie", variants: ["Ritchie", "Richi"], sensitivity: 0.8 })),
     );
-    expect(await said(link)).toEqual({ word: "Richie", engine: "keywords", error: null });
+    expect(await said(link)).toEqual({ word: "Richie", engine: "keywords" });
     expect(engine.asked).toEqual([
       { word: "Nestor", variants: [], sensitivity: 0.5 },
       { word: "Richie", variants: ["Ritchie", "Richi"], sensitivity: 0.5 },
@@ -1071,11 +1070,11 @@ describe("the household's wake word (W7)", () => {
     const engine = new RecordingEngine();
     const own = { word: "Jarvis", variants: ["Djarvis"], sensitivity: 0.3 };
     const { core, link } = await welcomed({ wakeWord: engine, listenFor: own }, setting());
-    expect(await said(link)).toEqual({ word: "Nestor", engine: "keywords", error: null });
+    expect(await said(link)).toEqual({ word: "Nestor", engine: "keywords" });
     link.close(1001);
     const again = await core.links.next();
     again.welcome([AUDIO_CAPTURE, AUDIO_PLAYBACK], "salon", true, setting());
-    expect(await said(again)).toEqual({ word: "Nestor", engine: "keywords", error: null });
+    expect(await said(again)).toEqual({ word: "Nestor", engine: "keywords" });
     // The same setting is not loaded again.
     expect(engine.asked).toEqual([own, { word: "Nestor", variants: [], sensitivity: 0.5 }]);
   });
@@ -1085,7 +1084,7 @@ describe("the household's wake word (W7)", () => {
     const livekit = new RecordingEngine();
     const wakeWord = wakeWords({ keywords, models: { "livekit-v2": livekit } });
     const { core, link, tokens, voice } = await welcomed({ wakeWord }, setting({ model: described() }));
-    expect(await said(link)).toEqual({ word: "Nestor", engine: "model", error: null });
+    expect(await said(link)).toEqual({ word: "Nestor", engine: "model" });
     expect(livekit.asked).toEqual([
       {
         word: "Nestor",
@@ -1099,7 +1098,7 @@ describe("the household's wake word (W7)", () => {
     voice.hear(new Int16Array(320));
     expect([keywords.heard, livekit.heard]).toEqual([0, 1]); // the model's engine hears the room
     link.send(message("intent.wake_word", setting()));
-    expect(await said(link)).toEqual({ word: "Nestor", engine: "keywords", error: null });
+    expect(await said(link)).toEqual({ word: "Nestor", engine: "keywords" });
     voice.hear(new Int16Array(320));
     expect([keywords.heard, livekit.heard]).toEqual([1, 1]); // the model removed, keywords hear it
   });
@@ -1173,7 +1172,7 @@ describe("the household's wake word (W7)", () => {
     });
     await first.stop();
     const { link } = await welcomed({}, setting());
-    expect(await said(link)).toEqual({ word: "Nestor", engine: "none", error: null });
+    expect(await said(link)).toEqual({ word: "Nestor", engine: "none" });
   });
 
   it("is never given to a device without a microphone", async () => {

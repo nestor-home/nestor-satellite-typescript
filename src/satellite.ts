@@ -430,7 +430,7 @@ export class Satellite {
     const own = this.options.listenFor;
     if (own !== undefined && this.listening === null) {
       const { word, variants = [], sensitivity = DEFAULT_WAKE_SENSITIVITY } = own;
-      this.applyWakeWord({ word, variants, sensitivity, model: null }, null);
+      this.applyWakeWord({ word, variants, sensitivity }, null);
     }
     try {
       const backoff = new Backoff(this.backoff);
@@ -756,7 +756,7 @@ export class Satellite {
     let retry = false;
     const applied = (how: WakeEngine) => ({ setting, engine: how, error, retry });
     if (engine === undefined) return applied("none");
-    if (model !== null && token !== null) {
+    if (model !== undefined && token !== null) {
       if (engine.formats?.includes(model.format)) {
         try {
           return applied(await engine.listen({ ...request, model: await this.wakeModel(model, token) }));
