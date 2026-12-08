@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.0](https://github.com/nestor-home/nestor-satellite-typescript/compare/v0.8.0...v0.9.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* listen for the household's wake word, its variants and sensitivity, and spot it in Node with sherpa-onnx ([#88](https://github.com/nestor-home/nestor-satellite-typescript/issues/88))
+
+### Features
+
+* listen for the household's wake word, its variants and sensitivity, and spot it in Node with sherpa-onnx ([#88](https://github.com/nestor-home/nestor-satellite-typescript/issues/88)) ([1ea8542](https://github.com/nestor-home/nestor-satellite-typescript/commit/1ea8542c9e7b8faa93a9c15b3a98aadd82cf6cdf))
+
 ## [0.8.0](https://github.com/nestor-home/nestor-satellite-typescript/compare/v0.7.0...v0.8.0) (2026-12-08)
 
 
