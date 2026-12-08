@@ -317,7 +317,7 @@ function read(type: string, payload: Record<string, unknown>): CoreMessage | nul
       if (typeof device_id !== "string" || typeof room !== "string") {
         throw new ProtocolError("welcome: device_id and room must be strings");
       }
-      if (!Array.isArray(capabilities) || !capabilities.every((c) => typeof c === "string")) {
+      if (!isStrings(capabilities)) {
         throw new ProtocolError("welcome: capabilities must be a list of strings");
       }
       if (voice !== undefined && typeof voice !== "boolean")
@@ -337,11 +337,12 @@ function read(type: string, payload: Record<string, unknown>): CoreMessage | nul
     case "intent.text": {
       exactKeys(payload, ["text", "final"], ["text"], type);
       const { text, final } = payload;
-      if (typeof text !== "string" || characters(text) === 0 || characters(text) > MAX_SHOWN_TEXT) {
+      const length = typeof text === "string" ? characters(text) : 0;
+      if (length === 0 || length > MAX_SHOWN_TEXT) {
         throw new ProtocolError(`${type}.text must be 1 to ${MAX_SHOWN_TEXT} characters`);
       }
       if (final !== undefined && typeof final !== "boolean") throw new ProtocolError(`${type}.final must be a boolean`);
-      return { type, text, final: final ?? true };
+      return { type, text: text as string, final: final ?? true };
     }
     case "intent.update":
       exactKeys(payload, ["version"], ["version"], type);
@@ -501,10 +502,7 @@ export function parseState(data: unknown): PairingState {
     if (value !== undefined && typeof value !== "string")
       throw new ProtocolError(`pairing.state: ${name} must be a string`);
   }
-  if (
-    capabilities !== undefined &&
-    (!Array.isArray(capabilities) || !capabilities.every((c) => typeof c === "string"))
-  ) {
+  if (capabilities !== undefined && !isStrings(capabilities)) {
     throw new ProtocolError("pairing.state: capabilities must be a list of strings");
   }
   if (identify !== undefined && identify !== true) throw new ProtocolError("pairing.state: identify is only ever true");
@@ -513,7 +511,7 @@ export function parseState(data: unknown): PairingState {
     token: (token as string | undefined) ?? null,
     deviceId: (device_id as string | undefined) ?? null,
     room: (room as string | undefined) ?? null,
-    capabilities: capabilities === undefined ? null : new Set(capabilities as string[]),
+    capabilities: capabilities === undefined ? null : new Set(capabilities),
     identify: identify === true,
   };
 }
@@ -544,6 +542,10 @@ function record(data: unknown, where: string): Record<string, unknown> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStrings(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
 function exactKeys(
