@@ -25,6 +25,7 @@ import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:f
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { Messages } from "../i18n.js";
 import { describe, type Logger, quietLogger } from "../log.js";
 import type { Detection, WakeWord, WakeWordRequest } from "../wake.js";
 
@@ -85,6 +86,8 @@ export interface KeywordWakeWordOptions {
   readonly sherpa?: () => Promise<SherpaOnnx>;
   readonly fetch?: typeof fetch;
   readonly logger?: Logger;
+  /** What its log says, for people (default: the platform's languages). */
+  readonly messages?: Messages;
 }
 
 /** The household's word spotted by sherpa-onnx: `new Satellite({ wakeWord: keywordWakeWord(), … })`. */
@@ -111,6 +114,7 @@ export class KeywordWakeWord implements WakeWord {
   /** sherpa-onnx spots a word about 0.3 s after its end (0.32 s for "hey jarvis", in the Rust SDK's measure). */
   readonly delayMs = 400;
   private readonly logger: Logger;
+  private readonly messages: Messages;
   private sherpa: Promise<SherpaOnnx> | null = null;
   private folder: Promise<string> | null = null;
   private spotter: { word: string; score: number; kws: KeywordSpotter; stream: KeywordStream } | null = null;
@@ -119,6 +123,7 @@ export class KeywordWakeWord implements WakeWord {
 
   constructor(private readonly options: KeywordWakeWordOptions = {}) {
     this.logger = options.logger ?? quietLogger;
+    this.messages = options.messages ?? new Messages();
   }
 
   /** Spot `request.word` and its variants from now on; rejects when the word cannot be spelled, and keeps its word. */
@@ -138,7 +143,7 @@ export class KeywordWakeWord implements WakeWord {
       try {
         spellings.add(spell(variant, known));
       } catch (error) {
-        this.logger.warn(`the wake word variant "${variant}" is left out: ${describe(error)}`);
+        this.logger.warn(this.messages.format("wake-word-variant-dropped", { variant, error: describe(error) }));
       }
     }
     const label = `@${word.trim().replace(/\s+/g, "_")}`;
@@ -206,7 +211,7 @@ export class KeywordWakeWord implements WakeWord {
       this.options.cache ?? join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "nestor-satellite");
     const folder = join(cache, name);
     if (existsSync(join(folder, "tokens.txt"))) return folder;
-    this.logger.info(`downloading the wake word model ${name} (${Math.round(size / 1e6)} MB)`);
+    this.logger.info(this.messages.format("wake-word-model-downloading", { name, megabytes: Math.round(size / 1e6) }));
     const response = await (this.options.fetch ?? fetch)(url);
     if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
     const archive = Buffer.from(await response.arrayBuffer());

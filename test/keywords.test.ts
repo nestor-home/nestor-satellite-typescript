@@ -8,6 +8,7 @@ import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { Messages } from "../src/i18n.js";
 import { DEFAULT_KEYWORDS_MODEL, keywordTuning, keywordWakeWord } from "../src/keywords/index.js";
 import type { Detection } from "../src/wake.js";
 
@@ -81,13 +82,16 @@ it("hands sherpa-onnx one line per spelling, each with its boost, threshold and 
       return kws;
     },
   });
-  const word = keywordWakeWord({ folder, sherpa });
+  const warnings: string[] = [];
+  const logger = { debug() {}, info() {}, warn: (line: string) => warnings.push(line) };
+  const word = keywordWakeWord({ folder, sherpa, logger, messages: new Messages("fr") });
   // A variant spelled as the word itself is said once; one the model cannot spell is left out.
   await word.listen({ word: "Richie", variants: ["Ritchie", "Rïchie", "Ri4"], sensitivity: 0.3 });
   expect(configs[0]?.keywordsBuf.split("\n")).toEqual([
     "▁RI CH IE :0.800 #0.330 @Richie",
     "▁RI T CH IE :0.800 #0.330 @Richie",
   ]);
+  expect(warnings).toEqual([expect.stringMatching(/^« Ri4 » n'est pas écouté : le modèle de mots-clés ne sait pas/)]);
 });
 
 it("never keeps a model whose SHA-256 is not the one pinned, and tries again with the next word", async () => {

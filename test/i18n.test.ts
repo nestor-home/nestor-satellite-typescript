@@ -14,6 +14,9 @@ const ARGS = {
   detector: "word",
   word: "Nestor",
   engine: "keywords",
+  variant: "Ritchie",
+  name: "kws-model",
+  megabytes: 18,
 };
 
 const catalogues = { en, fr };

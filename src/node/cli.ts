@@ -22,6 +22,7 @@ import { hostname } from "node:os";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import type { Voice } from "../audio.js";
+import { Messages } from "../i18n.js";
 import { type KeywordWakeWord, keywordWakeWord, loadSherpa } from "../keywords/index.js";
 import { describe, type Logger } from "../log.js";
 import { Manifest, ProtocolError } from "../protocol.js";
@@ -223,6 +224,7 @@ export async function wakeWordEngine(args: Arguments, logger: Logger): Promise<K
     return keywordWakeWord({
       sherpa: async () => sherpa,
       logger,
+      messages: new Messages(args.locale),
       ...(args.keywordsModel === undefined ? {} : { folder: args.keywordsModel }),
     });
   } catch (error) {
