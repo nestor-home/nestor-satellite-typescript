@@ -177,6 +177,9 @@ class UserMedia implements VideoSource {
   }
 }
 
+/** The pattern's colour bars, left to right. */
+const BARS = ["#c0c0c0", "#c0c000", "#00c0c0", "#00c000", "#c000c0", "#c00000", "#0000c0"];
+
 /** A test pattern on a canvas, redrawn `fps` times a second while open. */
 class Pattern implements VideoSource {
   private readonly canvas: CanvasLike;
@@ -216,10 +219,9 @@ class Pattern implements VideoSource {
   private paint(): void {
     const { width, height } = this.canvas;
     const draw = context(this.canvas);
-    const bars = ["#c0c0c0", "#c0c000", "#00c0c0", "#00c000", "#c000c0", "#c00000", "#0000c0"];
-    bars.forEach((colour, i) => {
+    BARS.forEach((colour, i) => {
       draw.fillStyle = colour;
-      draw.fillRect((i * width) / bars.length, 0, width / bars.length + 1, height);
+      draw.fillRect((i * width) / BARS.length, 0, width / BARS.length + 1, height);
     });
     draw.fillStyle = "#101010";
     draw.fillRect(((this.frame * 4) % (width + 40)) - 40, 0, 40, height); // it moves: the video is live
