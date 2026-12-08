@@ -41,7 +41,7 @@ it("spots the word or any of its variants the model can spell, accents dropped, 
   try {
     // "... had given her a lovely child whose place was ...": a variant, reported as the household's word.
     expect(await word.listen(request)).toBe("keywords");
-    expect(heard(word, await frames("1.wav"))).toEqual([{ word: "Nestor", score: keywordTuning(0.6).threshold }]);
+    expect(heard(word, await frames("1.wav"))).toEqual([{ word: "Nestor", score: 0.21 }]); // its threshold, to 3 decimals
     expect(heard(word, await frames("0.wav"))).toEqual([]); // "after early nightfall the yellow lamps ..."
     await expect(word.listen({ ...request, word: "日本" })).rejects.toThrow(/cannot spell/); // and it keeps its word
     expect(heard(word, await frames("1.wav"))).toHaveLength(1);

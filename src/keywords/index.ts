@@ -169,7 +169,9 @@ export class KeywordWakeWord implements WakeWord {
       keywordsBufSize: Buffer.byteLength(keyword),
     });
     this.close();
-    this.spotter = { word, score: threshold, kws, stream: kws.createStream() };
+    // The score of a wake is the keyword's threshold as sherpa-onnx was given it (three decimals); the label, which
+    // takes no space, is never read back: a wake reports the household's word as given.
+    this.spotter = { word, score: Number(threshold.toFixed(3)), kws, stream: kws.createStream() };
     return "keywords";
   }
 
