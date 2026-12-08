@@ -113,6 +113,7 @@ export { SDK_NAME, SDK_VERSION } from "./version.js";
 export type {
   Detection,
   VoiceActivity,
+  WakeModelFile,
   WakeWord,
   Waking,
 } from "./wake.js";

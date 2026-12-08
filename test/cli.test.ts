@@ -8,6 +8,7 @@ import {
   main,
   parse,
   UsageError,
+  wakeWordEngine,
 } from "../src/node/cli.js";
 import { languagesFromEnv, provisioningFromEnv } from "../src/node/index.js";
 import { SDK_VERSION } from "../src/version.js";
@@ -83,6 +84,16 @@ describe("nestor-satellite run", () => {
     expect(terminal.manifest.pairingMethods).toEqual(["enrollment.provisioning"]); // its code is in the log
     const both = build(parse([...argv, "--text"], NO_ENV) as never, quiet);
     expect([...both.manifest.names]).toEqual(["text.input", "text.display", "audio.capture", "audio.playback"]);
+  });
+
+  it("wakes on a word with sherpa-onnx installed, --wake-word until Nestor gives one; never without a microphone", async () => {
+    const argv = ["run", "--core", "http://c", "--room", "salon"];
+    const args = parse([...argv, "--wake-word", "Nestor", "--keywords-model", "/models/kws"], NO_ENV) as Arguments;
+    expect(args).toMatchObject({ wakeWord: "Nestor", keywordsModel: "/models/kws" });
+    expect(await wakeWordEngine(args, quiet)).toBeDefined(); // sherpa-onnx is installed here
+    expect(await wakeWordEngine(parse([...argv, "--input", "none"], NO_ENV) as Arguments, quiet)).toBeUndefined();
+    expect(() => parse([...argv, "--no-voice", "--text", "--wake-word", "Nestor"], NO_ENV)).toThrow(/needs the voice/);
+    expect(() => parse([...argv, "--wake-word", " "], NO_ENV)).toThrow(/--wake-word is empty/);
   });
 
   it("answers help and version, and exits 2 on misuse", async () => {

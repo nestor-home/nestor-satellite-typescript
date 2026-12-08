@@ -3,7 +3,8 @@
  * link over a real WebSocket, and the audio endpoint (a local server). Links whose `hello` is
  * accepted are handed out by `links`; answered audio offers become sessions handed out by `audio`,
  * answered in-process by `FakeVoice` (`./audio.ts`). Media offers (`POST /satellites/{id}/media`) are
- * answered for the sessions the test opened (`opened`) and handed out by `media`.
+ * answered for the sessions the test opened (`opened`) and handed out by `media`. The household's wake word
+ * models (`wakeModels`) are served to their paired device (`GET /satellites/{id}/wake-model/{sha256}`).
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -48,8 +49,8 @@ export function message(type: string, payload: Json, id = `m-${Math.random().toS
   return { type, id, at: "2026-10-30T12:00:00.000000+00:00", payload };
 }
 
-export function welcome(deviceId: string, room: string, capabilities: string[], voice = true): Json {
-  return message("welcome", { device_id: deviceId, room, capabilities, voice });
+export function welcome(deviceId: string, room: string, capabilities: string[], voice = true, wake?: Json): Json {
+  return message("welcome", { device_id: deviceId, room, capabilities, voice, ...(wake ? { wake } : {}) });
 }
 
 /** A media offer the core answered: `sdp` is the device's peer, answered with `answer:<sdp>`. */
@@ -95,11 +96,11 @@ export class CoreLink {
     });
   }
 
-  /** Answer the hello: the room, what the household allows, and whether the core talks with it. */
-  welcome(allowed: string[], room = "entree", voice = true): void {
+  /** Answer the hello: the room, what the household allows, whether the core talks with it, its wake word. */
+  welcome(allowed: string[], room = "entree", voice = true, wake?: Json): void {
     this.allowed = new Set(allowed);
     this.welcomedAt = Date.now();
-    this.send(welcome(this.deviceId, room, allowed, voice));
+    this.send(welcome(this.deviceId, room, allowed, voice, wake));
   }
 
   send(message: Json): void {
@@ -151,6 +152,10 @@ export class FakeCore<S = never> {
   readonly media = new Queue<MediaOffer>();
   /** Every media offer, answered or not. */
   readonly mediaOffers: Json[] = [];
+  /** The household's wake word models, by the digest the test gives (it may lie), served as they are. */
+  readonly wakeModels = new Map<string, Uint8Array>();
+  /** Every request for a wake word model: its digest and authorization. */
+  readonly modelFetches: { sha256: string; authorization: string | undefined }[] = [];
   /** Close codes of the links turned away before a welcome (4400, 4401). */
   readonly refusedLinks: number[] = [];
   /** Bodies of `POST /satellites/pairings`, with when they came (ms). */
@@ -279,6 +284,7 @@ export class FakeCore<S = never> {
     const enroll = url.pathname.match(/^\/satellites\/pairings\/([^/]+)\/enrollment$/);
     const offer = url.pathname.match(/^\/satellites\/([^/]+)\/audio$/);
     const media = url.pathname.match(/^\/satellites\/([^/]+)\/media$/);
+    const model = url.pathname.match(/^\/satellites\/([^/]+)\/wake-model\/([^/]+)$/);
     const refuse = (error: string, extra: Json = {}, headers: Record<string, string> = {}) =>
       reply(ERRORS[error] ?? 500, { error, detail: `${error} (in English, for logs)`, ...extra }, headers);
     const limited = () => {
@@ -379,6 +385,17 @@ export class FakeCore<S = never> {
       }
       reply(200, { sdp: `answer:${String(body.sdp)}`, type: "answer" });
       this.media.push({ deviceId, session, sdp: String(body.sdp) });
+      return;
+    }
+    if (request.method === "GET" && model?.[1] && model[2]) {
+      const authorization = request.headers.authorization;
+      this.modelFetches.push({ sha256: model[2], authorization });
+      if (authorization !== `Bearer ${this.tokens.get(decodeURIComponent(model[1]))}`) {
+        return void reply(401, { detail: "pair this device first" });
+      }
+      const bytes = this.wakeModels.get(model[2]);
+      if (bytes === undefined) return void reply(404, { detail: "not the household's model" });
+      response.writeHead(200, { "content-type": "application/octet-stream" }).end(bytes);
       return;
     }
     reply(404, { detail: "not found" });

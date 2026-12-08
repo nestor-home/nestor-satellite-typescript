@@ -33,7 +33,10 @@ it("hears nothing from a wake word that fails or says what the protocol cannot c
     () => ({ word: "Nestor", score: 1.3 }),
     () => ({ word: "Nestor", score: 0.9 }),
   ];
-  const word = { hear: () => (answers.shift() as () => ReturnType<WakeWord["hear"]>)() };
+  const word = {
+    listen: async () => "keywords" as const,
+    hear: () => (answers.shift() as () => ReturnType<WakeWord["hear"]>)(),
+  };
   const { gate: listening, sent } = gate({ word, logger: { ...quietLogger, warn: (line) => warn.push(line) } });
   // the first frame was heard by gate(): the crash
   expect(listening.pass(new Int16Array(320), 16_000)).toEqual(new Int16Array(320)); // a score of 1.3

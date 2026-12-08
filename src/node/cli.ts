@@ -6,19 +6,22 @@
  *     NESTOR_PAIRING_URI=nestor+http://nestor.local:8471/?code=K7QF2M9X nestor-satellite run --room salon
  *     nestor-satellite run --core http://nestor.local:8471 --room bureau --text --no-voice
  *     nestor-satellite run --core http://nestor.local:8471 --room salon --enter-to-talk
+ *     nestor-satellite run --core http://nestor.local:8471 --room salon --wake-word "Nestor"
  *
  * With an enrollment code (`--pairing-uri`, `--pairing-code`, or the same in `NESTOR_PAIRING_URI`,
  * `NESTOR_PAIRING_CODE`), the first run pairs at once; without one, it says a device code to type in
  * Nestor on its speaker (the bundled voice) and logs it. The token is then kept in `~/.config/nestor-satellite/<id>.json`. Audio goes through a recorder and a player command
  * (`arecord`/`aplay` on Linux, SoX's `rec`/`play` on macOS) exchanging raw 48 kHz s16le mono PCM.
- * Its microphone goes to Nestor only once woken: with `--enter-to-talk`, an empty line wakes it and
- * another cuts it off; otherwise only right after a question Nestor asks aloud.
+ * Its microphone goes to Nestor only once woken: by the household's word when the optional `sherpa-onnx`
+ * package is installed (`@nestor-home/satellite/keywords`; `--wake-word` until Nestor gives its word), with
+ * `--enter-to-talk` by an empty line (another cuts it off), and right after a question Nestor asks aloud.
  */
 
 import { hostname } from "node:os";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import type { Voice } from "../audio.js";
+import { type KeywordWakeWord, keywordWakeWord, loadSherpa } from "../keywords/index.js";
 import { describe, type Logger } from "../log.js";
 import { Manifest, ProtocolError } from "../protocol.js";
 import { CapabilityNotAllowed, Satellite } from "../satellite.js";
@@ -55,6 +58,11 @@ Options:
                         (default: ${DEFAULT_INPUT})
   --output <command>    player reading raw 48 kHz s16le mono PCM, or "none" to drop the audio
                         (default: ${DEFAULT_OUTPUT})
+  --wake-word <text>    the word it wakes on until Nestor gives the household's; needs the
+                        sherpa-onnx package next to this one (with it, Nestor's word wakes it
+                        even without this option)
+  --keywords-model <dir> a sherpa-onnx keyword spotting model's folder (default: an English model,
+                        downloaded once into ~/.cache/nestor-satellite)
   --enter-to-talk       an empty line wakes it (its microphone goes to Nestor), another cuts it off
   --text                talk in writing too: each line typed is sent, the answers are printed
   --no-voice            no microphone nor speaker (with --text: a terminal satellite)
@@ -77,6 +85,9 @@ export interface Arguments {
   readonly text: boolean;
   readonly voice: boolean;
   readonly enterToTalk: boolean;
+  /** The word listened for until the core gives the household's. */
+  readonly wakeWord: string | undefined;
+  readonly keywordsModel: string | undefined;
   /** The enrollment code a person configured (canonical form), if any. */
   readonly enrollment: string | undefined;
   readonly locale: readonly string[];
@@ -107,6 +118,8 @@ export function parse(argv: readonly string[], env: Environment = process.env): 
       text: { type: "boolean" },
       voice: { type: "boolean" },
       "enter-to-talk": { type: "boolean" },
+      "wake-word": { type: "string" },
+      "keywords-model": { type: "string" },
       "pairing-uri": { type: "string" },
       "pairing-code": { type: "string" },
       locale: { type: "string" },
@@ -134,6 +147,12 @@ export function parse(argv: readonly string[], env: Environment = process.env): 
   const voice = values.voice ?? true;
   const enterToTalk = values["enter-to-talk"] ?? false;
   if (enterToTalk && !voice) throw new UsageError("--enter-to-talk wakes the microphone: it needs the voice");
+  const wakeWord = values["wake-word"];
+  const keywordsModel = values["keywords-model"];
+  if (!voice && (wakeWord !== undefined || keywordsModel !== undefined)) {
+    throw new UsageError("a wake word listens to the microphone: it needs the voice");
+  }
+  if (wakeWord !== undefined && [...wakeWord.trim()].length === 0) throw new UsageError("--wake-word is empty");
   return {
     core,
     room: values.room,
@@ -147,6 +166,8 @@ export function parse(argv: readonly string[], env: Environment = process.env): 
     text: values.text ?? false,
     voice,
     enterToTalk,
+    wakeWord,
+    keywordsModel,
     enrollment: provisioning?.enrollment,
     locale: values.locale === undefined ? languagesFromEnv(env) : [values.locale],
     verbose: values.verbose ?? false,
@@ -155,14 +176,41 @@ export function parse(argv: readonly string[], env: Environment = process.env): 
 
 export class UsageError extends Error {}
 
+/**
+ * The wake word engine, when `sherpa-onnx` is installed and the voice has a microphone; a `UsageError` when
+ * `--wake-word` or `--keywords-model` asks for one without it.
+ */
+export async function wakeWordEngine(args: Arguments, logger: Logger): Promise<KeywordWakeWord | undefined> {
+  if (!args.voice || args.input === "none") return undefined;
+  const asked = args.wakeWord !== undefined || args.keywordsModel !== undefined;
+  try {
+    const sherpa = await loadSherpa();
+    return keywordWakeWord({
+      sherpa: async () => sherpa,
+      logger,
+      ...(args.keywordsModel === undefined ? {} : { folder: args.keywordsModel }),
+    });
+  } catch (error) {
+    if (asked) throw new UsageError(describe(error));
+    return undefined;
+  }
+}
+
 /** The satellite; with `--text`, `show` prints the assistant's words. */
-export function build(args: Arguments, logger: Logger, show: (text: string) => void = console.log): Satellite {
+export function build(
+  args: Arguments,
+  logger: Logger,
+  show: (text: string) => void = console.log,
+  wakeWord?: KeywordWakeWord,
+): Satellite {
   const manifest = new Manifest({ id: args.id, model: args.model, room: args.room, brand: args.brand });
   const satellite: Satellite = new Satellite({
     core: args.core,
     manifest,
     tokens: new FileTokenStore(args.tokenFile),
     ...(args.voice ? { voice: voice(args, logger) } : {}),
+    ...(wakeWord === undefined ? {} : { wakeWord }),
+    ...(wakeWord === undefined || args.wakeWord === undefined ? {} : { word: args.wakeWord }),
     ...(args.text ? { text: { input: true, display: (text: string) => show(text) } } : {}),
     // The device code is said on the speaker with the bundled voice (unless --output none or
     // --no-voice) and logged; the terminal is not a screen a person looks at while pairing. No
@@ -227,8 +275,10 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   const logger = consoleLogger(args.verbose);
   let satellite: Satellite;
+  let wakeWord: KeywordWakeWord | undefined;
   try {
-    satellite = build(args, logger);
+    wakeWord = await wakeWordEngine(args, logger);
+    satellite = build(args, logger, console.log, wakeWord);
   } catch (error) {
     console.error(describe(error));
     return 2;
@@ -238,7 +288,9 @@ export async function main(argv: readonly string[]): Promise<number> {
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   if (args.text || args.enterToTalk) terminal(satellite, logger, stopping.signal, args.text, args.enterToTalk);
-  if (args.voice && args.input !== "none" && !args.enterToTalk) logger.warn(satellite.messages.format("no-trigger"));
+  if (args.voice && args.input !== "none" && !args.enterToTalk && wakeWord === undefined) {
+    logger.warn(satellite.messages.format("no-trigger"));
+  }
   try {
     await satellite.run(stopping.signal);
     return 0;
@@ -249,5 +301,6 @@ export async function main(argv: readonly string[]): Promise<number> {
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
     stopping.abort();
+    wakeWord?.close();
   }
 }

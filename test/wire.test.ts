@@ -65,7 +65,14 @@ describe("reading the core", () => {
   it("reads a welcome and each intent", () => {
     expect(wire.parse(of("welcome", { device_id: "a", room: "salon", capabilities: ["audio.capture"] }))).toEqual({
       id: "m-1",
-      message: { type: "welcome", deviceId: "a", room: "salon", capabilities: new Set(["audio.capture"]), voice: true },
+      message: {
+        type: "welcome",
+        deviceId: "a",
+        room: "salon",
+        capabilities: new Set(["audio.capture"]),
+        voice: true,
+        wake: null,
+      },
     });
     expect(
       wire.parse(of("welcome", { device_id: "a", room: "r", capabilities: [], voice: false })).message,
@@ -94,6 +101,16 @@ describe("reading the core", () => {
       session: "s-1",
     });
     expect(wire.parse(of("intent.media.snapshot", {})).message).toEqual({ type: "intent.media.snapshot" });
+    const model = { sha256: "a".repeat(64), size: 210_000, format: "livekit-wakeword" };
+    expect(
+      wire.parse(of("welcome", { device_id: "a", room: "r", capabilities: [], wake: { word: "Nestor", model: null } }))
+        .message,
+    ).toMatchObject({ wake: { word: "Nestor", model: null } });
+    expect(wire.parse(of("intent.wake_word", { word: "Hey Nestor", model })).message).toEqual({
+      type: "intent.wake_word",
+      word: "Hey Nestor",
+      model: { sha256: "a".repeat(64), size: 210_000, format: "livekit-wakeword" },
+    });
   });
 
   it("takes the assistant's words as the last of their turn when the core does not say", () => {
@@ -149,6 +166,24 @@ describe("reading the core", () => {
     ["an empty session", of("intent.media.close", { session: "" })],
     ["a snapshot with a payload", of("intent.media.snapshot", { size: 2 })],
     ["a listen with a payload", of("intent.listen", { seconds: 3 })],
+    ["a wake word without its model", of("intent.wake_word", { word: "Nestor" })],
+    ["an empty wake word", of("intent.wake_word", { word: "", model: null })],
+    [
+      "a model digest in uppercase",
+      of("intent.wake_word", { word: "N", model: { sha256: "A".repeat(64), size: 1, format: "livekit-wakeword" } }),
+    ],
+    [
+      "a model of no bytes",
+      of("intent.wake_word", { word: "N", model: { sha256: "a".repeat(64), size: 0, format: "livekit-wakeword" } }),
+    ],
+    [
+      "a model format it does not know",
+      of("intent.wake_word", { word: "N", model: { sha256: "a".repeat(64), size: 1, format: "tflite" } }),
+    ],
+    [
+      "a welcome whose wake word is not an object",
+      of("welcome", { device_id: "a", room: "r", capabilities: [], wake: "N" }),
+    ],
   ])("refuses a known message with %s", (_case, data) => {
     expect(() => wire.parse(data)).toThrow(ProtocolError);
   });

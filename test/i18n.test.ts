@@ -12,6 +12,8 @@ const ARGS = {
   version: "0.6.0",
   state: "awake",
   detector: "word",
+  word: "Nestor",
+  engine: "keywords",
 };
 
 const catalogues = { en, fr };

@@ -46,7 +46,7 @@ update-installing = Installing version { $version } of this device's software, t
 update-failed = Version { $version } of this device's software did not install ({ $error }).
 update-not-found = Asked to install version { $version }, which this device did not find at its software's source: ignored.
 microphone-failed = The microphone failed ({ $error }). Trying again in { $seconds } s.
-no-trigger = Nothing wakes this device: its microphone goes to Nestor only right after a question Nestor asks aloud. Run it with --enter-to-talk to wake it with Enter.
+no-trigger = Nothing wakes this device: its microphone goes to Nestor only right after a question Nestor asks aloud. Install sherpa-onnx to wake it with the household's word, or run it with --enter-to-talk to wake it with Enter.
 core-unreachable = Woken, but Nestor cannot be reached: back to sleep.
 wake-not-allowed = Woken, but Nestor does not take this device's microphone: back to sleep.
 wake-in-call = Not woken: a call has the microphone.
@@ -57,6 +57,11 @@ detector-failed = { $detector ->
    *[vad] The voice activity detection
 } failed on a frame, heard as nothing ({ $error }).
 voice-failed = The bundled voice could not speak ({ $error }).
+wake-word-listening = Listening for "{ $word }".
+wake-word-failed = { $engine ->
+    [keywords] Listening for "{ $word }" by keywords, not with its own model ({ $error }).
+   *[none] Not listening for "{ $word }" ({ $error }).
+}
 waking = { $state ->
     [awake] Listening.
    *[asleep] Asleep.
@@ -104,7 +109,7 @@ update-installing = Installation de la version { $version } du logiciel de cet a
 update-failed = La version { $version } du logiciel de cet appareil ne s'est pas installée ({ $error }).
 update-not-found = Demande d'installer la version { $version }, que cet appareil n'a pas trouvée à la source de son logiciel : ignorée.
 microphone-failed = Le micro a échoué ({ $error }). Nouvel essai dans { $seconds } s.
-no-trigger = Rien ne réveille cet appareil : son micro ne part vers Nestor que juste après une question posée à voix haute par Nestor. Lancez-le avec --enter-to-talk pour le réveiller avec Entrée.
+no-trigger = Rien ne réveille cet appareil : son micro ne part vers Nestor que juste après une question posée à voix haute par Nestor. Installez sherpa-onnx pour le réveiller avec le mot du foyer, ou lancez-le avec --enter-to-talk pour le réveiller avec Entrée.
 core-unreachable = Réveillé, mais Nestor est injoignable : retour au sommeil.
 wake-not-allowed = Réveillé, mais Nestor ne prend pas le micro de cet appareil : retour au sommeil.
 wake-in-call = Pas réveillé : un appel a le micro.
@@ -115,6 +120,11 @@ detector-failed = { $detector ->
    *[vad] La détection de la voix
 } a échoué sur une trame, comptée comme rien ({ $error }).
 voice-failed = La voix fournie n'a pas pu parler ({ $error }).
+wake-word-listening = À l'écoute de « { $word } ».
+wake-word-failed = { $engine ->
+    [keywords] « { $word } » est écouté par mots-clés, pas avec son propre modèle ({ $error }).
+   *[none] « { $word } » n'est pas écouté ({ $error }).
+}
 waking = { $state ->
     [awake] J'écoute.
    *[asleep] Endormi.
@@ -164,4 +174,6 @@ export type MessageId =
   | "wake-no-audio"
   | "detector-failed"
   | "voice-failed"
+  | "wake-word-listening"
+  | "wake-word-failed"
   | "waking";

@@ -36,10 +36,11 @@ src/              the core: runs anywhere, imports no platform API and no WebRTC
 │                 gate, WebRTC audio offered once welcomed with audio allowed and `welcome.voice`;
 │                 VoiceHold, the voice that steps aside during a call
 ├── wake.ts       WakeGate: rules W1 to W6 of waking, between the microphone and the audio connection;
-│                 WakeWord and VoiceActivity ports (no engine bundled), Waking (what the body shows)
+│                 WakeWord and VoiceActivity ports, Waking (what the body shows)
 ├── media.ts      Camera port, MediaSessions: rules M1 to M6 of watching and calling (loaded once welcomed,
 │                 only by a device with a camera or a voice)
-├── satellite.ts  Satellite: pairing, the link (hello/welcome, reconnection), text, observations, audio, QrScanner port
+├── satellite.ts  Satellite: pairing, the link (hello/welcome, reconnection), text, observations, audio, the
+│                 household's wake word (W7: welcome.wake, intent.wake_word, its model checked), QrScanner port
 ├── voice/        @nestor-home/satellite/voice: browserVoice (getUserMedia, an <audio> element), W3cPeer over
 │                 any RTCPeerConnection (the gate in an AudioWorklet), BundledVoice (the device code and
 │                 "Nestor cannot be reached", from the clips), webAudioSpeaker, browserSpeech
@@ -47,6 +48,8 @@ src/              the core: runs anywhere, imports no platform API and no WebRTC
 │                 browsers only; stills as JPEG through a canvas
 ├── node/         @nestor-home/satellite/node: nodeVoice (@roamhq/wrtc), PCM audio (and sinkSpeaker),
 │                 FileTokenStore, env.ts (NESTOR_PAIRING_URI, NESTOR_PAIRING_CODE, LANG), the CLI
+├── keywords/     @nestor-home/satellite/keywords: keywordWakeWord, the household's word spotted by sherpa-onnx's
+│                 WebAssembly build for Node (optional peer), its default model downloaded once and checked
 └── qr/           @nestor-home/satellite/qr: cameraQrScanner, browsers only (zxing-wasm, optional peer)
 schemas/          JSON Schemas copied from the server (do not edit by hand)
 voice/            the bundled voice's clips, copied from nestor-satellite-python (do not edit by hand)
@@ -61,7 +64,8 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
    `node:*`, `src/node/`, `src/voice/`, `src/qr/` or a WebRTC library (`test/independence.test.ts`
    walks its imports); its one dependency is `@fluent/bundle`, which runs anywhere. The link uses the
    platform's standard `WebSocket`; audio sits behind the `Voice` port. `@roamhq/wrtc` stays an
-   optional peer dependency, loaded by `nodeVoice` only. The media sessions (`media.ts`) are loaded
+   optional peer dependency, loaded by `nodeVoice` only; `sherpa-onnx` too, loaded by `keywordWakeWord` on its
+   first word. The media sessions (`media.ts`) are loaded
    with a dynamic import once welcomed, only by a satellite with a camera or a voice.
 2. **The server owns the protocol.** `schemas/` is a copy of
    the schemas of the `nestor-home` release in `.nestor-version`. To refresh:
@@ -77,7 +81,7 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
    scenario; the enrollment scenarios set `NESTOR_PAIRING_URI`, which `scripts/browser-satellite.mjs` passes to the page as `?pairing_uri=`.
    A change to the link, pairing, text, audio or media is done when it passes. The standard it checks:
    https://nestorhome.dev/docs/satellites/protocol/ (rules N1, P1-P8, I1-I3, L1-L5, T1-T4, U1-U3, A1-A4,
-   M1-M7, W1-W6). The microphone checks need sound once the device listens: the CLI runs with a
+   M1-M7, W1-W7). The microphone checks need sound once the device listens: the CLI runs with a
    humming recorder (`test/conformance/hum.mjs`), Chromium with its fake microphone.
    See [Conformance](#conformance).
 5. **The network loop never waits for the device.** `Body` methods return at once; a failing body is
@@ -110,14 +114,16 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     link drops (camera and microphone released), `onMedia` before anything is offered, the voice hung up
     during a call, no listening port. A driver cannot bypass them. The voice is offered only when
     `welcome.voice` is true.
-12. **Waking keeps W1 to W6 in the SDK** (`wake.ts`): asleep, only silence goes out; awake from the
-    word or `wake()` until `intent.sleep`, `cancel()` or the loss of the link or the audio;
+12. **Waking keeps W1 to W7 in the SDK** (`wake.ts`, `satellite.ts`): asleep, only silence goes out; awake from
+    the word or `wake()` until `intent.sleep`, `cancel()` or the loss of the link or the audio;
     `intent.listen` only right after the core's voice played. Every voice sends what the gate
     returns, never the microphone itself: nothing of the room reaches the core while asleep, and a
-    driver cannot bypass the gate. No wake word engine nor voice activity detector is bundled: none runs in both
-    browsers and Node under a permissive licence without a heavy native or WebAssembly runtime
-    (openWakeWord's word models are CC BY-NC-SA; microWakeWord needs TensorFlow Lite; sherpa-onnx
-    and Silero through onnxruntime weigh tens of MB). Drivers plug their own `WakeWord` and `VoiceActivity`.
+    driver cannot bypass the gate. The engine listens for the household's word as the core last gave it,
+    with its model only once its SHA-256 matches, and `observation.wake_word` says how, truthfully
+    (`none` without an engine). The only engine bundled is `keywordWakeWord` (Node, sherpa-onnx
+    WebAssembly, Apache-2.0, about 16 MB): npm has no sherpa-onnx build for browsers, and no permissive
+    voice activity detector runs in both without a heavy runtime (Silero through onnxruntime weighs tens of
+    MB). Drivers plug their own `WakeWord` and `VoiceActivity`.
 
 ## Conformance
 
