@@ -8,6 +8,7 @@
 
 import { describe, type Logger } from "./log.js";
 import type { Behavior, Expression } from "./protocol.js";
+import type { Waking } from "./wake.js";
 
 export interface Body {
   /** The assistant's attitude changed (idle, listening, thinking, speaking): show it until the next. */
@@ -26,6 +27,11 @@ export interface Body {
   heartbeat?(): void;
   /** The link to the core came up (welcomed) or went down. */
   connected?(up: boolean): void;
+  /**
+   * The microphone fell asleep (only silence goes out) or woke (it goes to the core): show that it
+   * listens while `awake`.
+   */
+  waking?(state: Waking): void;
 }
 
 /** Call the body: a failing body is the driver's bug, logged and never allowed to break the link. */

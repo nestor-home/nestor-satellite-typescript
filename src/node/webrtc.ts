@@ -4,14 +4,15 @@
  * non-standard `RTCAudioSource`/`RTCAudioSink` to exchange PCM with an `AudioSource`/`AudioSink`.
  *
  * `@roamhq/wrtc` is an optional peer dependency, loaded only for an audio connection. The microphone
- * (the source) opens only for one; the speaker (the sink) also says the device code while pairing.
+ * (the source) is heard for the satellite's life, every frame through the SDK's gate (`../wake.ts`):
+ * what the gate passes (silence while the device sleeps) is what a connection sends. The speaker (the
+ * sink) also says the device code while pairing, and that Nestor cannot be reached.
  */
 
-import type { MediaNeeds, Peer, PeerEvents, Voice } from "../audio.js";
+import type { Gate, MediaNeeds, Peer, PeerEvents, RecordedVoice, Voice } from "../audio.js";
 import type { Messages } from "../i18n.js";
 import { describe, type Logger, quietLogger } from "../log.js";
-import type { CodeVoice } from "../pairing.js";
-import { resample, SpokenCode } from "../voice/spoken.js";
+import { BundledVoice, resample } from "../voice/spoken.js";
 import { type AudioBridge, W3cPeer, type W3cPeerConnectionConstructor, type W3cTrack } from "../voice/w3c.js";
 import { type AudioSink, type AudioSource, DiscardSink, SilenceSource } from "./audio.js";
 import { sinkSpeaker } from "./voice.js";
@@ -72,12 +73,22 @@ class NodeVoice implements Voice, AudioBridge {
   readonly playback: boolean;
   private readonly logger: Logger;
   private wrtc: WrtcModule | null = null;
-  private source: AudioSource | null = null;
+  /** The gate the microphone is heard through, while it is. */
+  private gate: Gate | null = null;
+  /** Where what the gate passes goes, while a connection sends it. */
+  private outbound: Outbound | null = null;
   private sinkStarted: Promise<void> | null = null;
+  /** The bundled voice, which plays on the sink too: a connection that ends does not cut it off. */
+  private bundled: BundledVoice | null = null;
   private playing = false;
   private track: W3cTrack | null = null;
   private pumping: Promise<void> | null = null;
-  private open_ = false;
+  /** Ends the connection `open` made: its pump, and no other. */
+  private sending: AbortController | null = null;
+  /** Why the audio to the core stopped, if it did: the connection is over. */
+  private failure: string | null = null;
+  /** Ends the connection's peer, once created. */
+  private failed: ((reason: string) => void) | null = null;
 
   constructor(private readonly options: NodeVoiceOptions) {
     this.logger = options.logger ?? quietLogger;
@@ -85,7 +96,7 @@ class NodeVoice implements Voice, AudioBridge {
     this.playback = options.sink !== undefined;
   }
 
-  codeVoice(messages: Messages, logger: Logger): CodeVoice | undefined {
+  recorded(messages: Messages, logger: Logger): RecordedVoice | undefined {
     const { sink } = this.options;
     if (sink === undefined || sink instanceof DiscardSink) return undefined;
     // The clips load before anything is written: the player starts while they do.
@@ -94,33 +105,57 @@ class NodeVoice implements Voice, AudioBridge {
       await this.startSink();
       return speaker.load(path);
     };
-    return new SpokenCode({ ...speaker, load }, messages, { logger });
+    this.bundled = new BundledVoice({ ...speaker, load }, messages, { logger });
+    return this.bundled;
+  }
+
+  async listen(gate: Gate, signal: AbortSignal): Promise<void> {
+    const source = this.options.source;
+    if (source === undefined) throw new Error("this voice has no microphone");
+    await source.start?.();
+    this.gate = gate;
+    this.outbound?.hearing(true);
+    try {
+      while (!signal.aborted) {
+        const pcm = await untilAborted(source.read(), signal);
+        if (pcm === null) break;
+        const out = gate.pass(pcm, source.sampleRate); // heard on the device, a connection or not
+        this.outbound?.push(out);
+      }
+    } finally {
+      this.gate = null;
+      this.outbound?.hearing(false);
+      await source.close?.();
+    }
   }
 
   async open(needs: MediaNeeds): Promise<void> {
+    const rate = this.options.source?.sampleRate;
+    if (rate !== undefined && rate % 100 !== 0) throw new Error(`a sample rate of ${rate} Hz has no whole 10 ms frame`);
     const { wrtc = loadWrtc } = this.options;
     this.wrtc = typeof wrtc === "function" ? await wrtc() : wrtc;
-    const source: AudioSource =
-      needs.capture && this.options.source !== undefined ? this.options.source : new SilenceSource();
-    await source.start?.();
     this.playing = needs.playback && this.playback;
-    try {
-      if (this.playing) await this.startSink();
-    } catch (error) {
-      await source.close?.();
-      throw error;
-    }
-    this.source = source;
+    if (this.playing) await this.startSink();
+    const microphone = needs.capture ? this.options.source : undefined;
+    // What the gate passes; silence when the microphone is not allowed, or not heard.
+    this.outbound = microphone === undefined ? null : new Outbound(microphone.sampleRate, this.gate !== null);
+    const source: AudioSource = this.outbound ?? new SilenceSource();
     const rtc = new this.wrtc.nonstandard.RTCAudioSource();
     this.track = rtc.createTrack();
-    this.open_ = true;
-    this.pumping = pump(source, rtc, () => this.open_).catch((error: unknown) => {
-      if (this.open_) this.logger.warn(`the microphone stopped: ${describe(error)}`);
+    const sending = new AbortController();
+    this.sending = sending;
+    this.failure = null;
+    this.pumping = pump(source, rtc, () => !sending.signal.aborted).catch((error: unknown) => {
+      if (sending.signal.aborted) return;
+      this.failure = `the audio to the core stopped: ${describe(error)}`;
+      this.failed?.(this.failure); // the satellite says so, and connects again
     });
   }
 
   createPeer(events: PeerEvents): Peer {
     if (this.wrtc === null) throw new Error("open the voice before creating a peer");
+    if (this.failure !== null) throw new Error(this.failure);
+    this.failed = events.onClosed;
     return new W3cPeer(
       this.wrtc.RTCPeerConnection,
       { audio: this },
@@ -131,14 +166,16 @@ class NodeVoice implements Voice, AudioBridge {
   }
 
   async close(): Promise<void> {
-    this.open_ = false;
+    this.sending?.abort();
+    this.sending = null;
+    this.failed = null;
     this.track?.stop();
     this.track = null;
-    await this.source?.close?.();
+    this.outbound?.end();
+    this.outbound = null;
     await this.pumping;
-    this.source = null;
     this.pumping = null;
-    if (this.sinkStarted !== null) {
+    if (this.sinkStarted !== null && !this.bundled?.speaking) {
       this.sinkStarted = null;
       await this.options.sink?.close?.();
     }
@@ -164,13 +201,99 @@ class NodeVoice implements Voice, AudioBridge {
     const sink = this.playing ? (this.options.sink ?? null) : null;
     receiver.ondata = (data) => {
       onAudio();
-      if (sink !== null) sink.write(toMono(data, sink.sampleRate));
+      if (sink === null) return;
+      const pcm = toMono(data, sink.sampleRate);
+      this.gate?.played(pcm); // W5
+      sink.write(pcm);
     };
     return () => {
       receiver.ondata = null;
       receiver.stop();
     };
   }
+}
+
+/**
+ * What the gate passes, to a connection: in order, as the microphone delivers it, the oldest dropped past a
+ * second waiting; silence in real time while the microphone is not heard (it failed, or is not open yet).
+ */
+class Outbound implements AudioSource {
+  private readonly queue: Int16Array[] = [];
+  private queued = 0;
+  private waiting: (() => void) | null = null;
+  private ended = false;
+  private readonly silence: SilenceSource;
+
+  constructor(
+    readonly sampleRate: number,
+    private heard: boolean,
+  ) {
+    this.silence = new SilenceSource(sampleRate);
+  }
+
+  /** The microphone is heard, or stopped being. */
+  hearing(heard: boolean): void {
+    this.heard = heard;
+    this.wake();
+  }
+
+  push(pcm: Int16Array): void {
+    this.queue.push(pcm);
+    this.queued += pcm.length;
+    while (this.queued > this.sampleRate && this.queue.length > 1) {
+      this.queued -= this.queue.shift()?.length ?? 0;
+    }
+    this.wake();
+  }
+
+  /** The next frame; once ended, nothing more (an empty frame, at once). */
+  async read(): Promise<Int16Array> {
+    while (this.queue.length === 0 && !this.ended) {
+      if (!this.heard) return this.silence.read();
+      await new Promise<void>((resolve) => {
+        this.waiting = resolve;
+      });
+    }
+    const pcm = this.queue.shift() ?? new Int16Array(0);
+    this.queued -= pcm.length;
+    return pcm;
+  }
+
+  end(): void {
+    this.ended = true;
+    this.wake();
+  }
+
+  private wake(): void {
+    const waiting = this.waiting;
+    this.waiting = null;
+    waiting?.();
+  }
+}
+
+/** `pending`'s value, or `null` once `signal` aborts first; nothing stays attached to the signal after. */
+function untilAborted<T>(pending: Promise<T>, signal: AbortSignal): Promise<T | null> {
+  if (signal.aborted) {
+    pending.catch(() => {}); // abandoned: its failure is not the caller's
+    return Promise.resolve(null);
+  }
+  return new Promise<T | null>((resolve, reject) => {
+    const aborted = () => {
+      pending.catch(() => {});
+      resolve(null);
+    };
+    signal.addEventListener("abort", aborted, { once: true });
+    pending.then(
+      (value) => {
+        signal.removeEventListener("abort", aborted);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", aborted);
+        reject(error);
+      },
+    );
+  });
 }
 
 /** Feeds the source to WebRTC in 10 ms frames, paced in real time (a source may answer at once). */
@@ -181,7 +304,6 @@ async function pump(
 ): Promise<void> {
   const rate = source.sampleRate;
   const frame = rate / 100;
-  if (!Number.isInteger(frame)) throw new Error(`a sample rate of ${rate} Hz has no whole 10 ms frame`);
   const started = performance.now();
   let sent = 0;
   let pending: Int16Array = new Int16Array(0);

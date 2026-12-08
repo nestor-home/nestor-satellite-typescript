@@ -13,7 +13,8 @@
  *   (sessions and still pictures).
  * - M4. The device only connects out to the core: the SDK listens on no port.
  * - M5. During a call, the voice with the assistant steps aside: it hangs up before the call
- *   connects, and is offered again after.
+ *   connects, and is offered again after. The microphone goes whole to the call: the device falls
+ *   asleep and listens for nothing meanwhile.
  * - M6. `intent.media.snapshot` is answered with `media.snapshot {of, jpeg}`.
  *
  * The camera is a port (`browserCamera`, `patternCamera` in `@nestor-home/satellite/video`): this
@@ -26,6 +27,7 @@ import { callBody } from "./body.js";
 import type { Messages } from "./i18n.js";
 import { describe, type Logger } from "./log.js";
 import { AUDIO_CAPTURE, AUDIO_PLAYBACK, VIDEO_CAPTURE } from "./protocol.js";
+import type { WakeGate } from "./wake.js";
 import { type MediaIntent, type MediaOpenIntent, mediaSnapshot, type SatelliteMessage } from "./wire.js";
 
 /**
@@ -89,6 +91,8 @@ export interface MediaSetup {
   readonly send: (message: SatelliteMessage) => boolean;
   /** The voice with the assistant, which steps aside during a call. */
   readonly voiceHold: VoiceHold;
+  /** Between the microphone and the core, which hands the microphone whole to a call. */
+  readonly gate: WakeGate | null;
   readonly onMedia: MediaIndicator | undefined;
   readonly messages: Messages;
   readonly logger: Logger;
@@ -195,7 +199,12 @@ export class MediaSessions {
         filming = true;
       }
       signal.throwIfAborted();
-      if (voice !== undefined) await voice.open({ capture: true, playback: true });
+      if (voice !== undefined) {
+        // A call that hears nothing fails where it can be seen, rather than connecting in silence.
+        if (this.setup.gate?.hearing === false) throw new Error("the microphone is not open");
+        this.setup.gate?.use("call");
+        await voice.open({ capture: true, playback: true });
+      }
       signal.throwIfAborted();
       const events: PeerEvents = { onClosed: (reason) => finish(reason), onAudio: () => {} };
       if (camera !== null) peer = await camera.camera.createPeer(events, voice ?? null);
@@ -207,7 +216,10 @@ export class MediaSessions {
     } finally {
       signal.removeEventListener("abort", ended);
       await peer?.close();
-      if (voice !== undefined) await voice.close().catch((error: unknown) => this.debug("the voice", error));
+      if (voice !== undefined) {
+        await voice.close().catch((error: unknown) => this.debug("the voice", error));
+        this.setup.gate?.use(null);
+      }
       if (filming) await camera?.release().catch((error: unknown) => this.debug("the camera", error));
     }
   }

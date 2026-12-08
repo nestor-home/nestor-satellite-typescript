@@ -9,7 +9,7 @@ import {
   SilenceSource,
   sinkSpeaker,
 } from "../src/node/index.js";
-import { SpokenCode } from "../src/voice/index.js";
+import { BundledVoice } from "../src/voice/index.js";
 
 const node = JSON.stringify(process.execPath);
 
@@ -71,17 +71,17 @@ describe("the bundled voice in Node", () => {
     const speaker = sinkSpeaker(sink);
     expect(speaker.sampleRate).toBe(48_000);
     const clock = { now: () => 0, sleep: async () => {} }; // no waiting: the test is about what is played
-    const voice = new SpokenCode(speaker, new Messages("en"), { clock });
-    voice.say("042137");
+    const voice = new BundledVoice(speaker, new Messages("en"), { clock });
+    voice.sayCode("042137");
     await voice.finished();
     expect(sink.samples).toBeGreaterThan(48_000 * 8); // about ten seconds
     expect(Math.max(...sink.chunks.map((chunk) => Math.max(...chunk.map(Math.abs))))).toBeGreaterThan(1000);
   });
 
   it("is not there without a speaker, or when the core's voice is dropped", () => {
-    const codeVoice = (voice: ReturnType<typeof nodeVoice>) => voice.codeVoice?.(new Messages("en"), quietLogger);
-    expect(codeVoice(nodeVoice({}))).toBeUndefined();
-    expect(codeVoice(nodeVoice({ sink: new DiscardSink() }))).toBeUndefined();
-    expect(codeVoice(nodeVoice({ sink: new RecordingSink() }))).toBeDefined();
+    const recorded = (voice: ReturnType<typeof nodeVoice>) => voice.recorded?.(new Messages("en"), quietLogger);
+    expect(recorded(nodeVoice({}))).toBeUndefined();
+    expect(recorded(nodeVoice({ sink: new DiscardSink() }))).toBeUndefined();
+    expect(recorded(nodeVoice({ sink: new RecordingSink() }))).toBeDefined();
   });
 });

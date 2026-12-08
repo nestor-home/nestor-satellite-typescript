@@ -11,6 +11,7 @@ import {
   type W3cTrackEvent,
   webAudioSpeaker,
 } from "../src/voice/index.js";
+import { until } from "./support/core.js";
 
 class Track implements W3cTrack {
   stopped = false;
@@ -71,7 +72,11 @@ function events(): PeerEvents & { log: unknown[] } {
   };
 }
 
-const microphone = new Track();
+class Microphone extends Track {
+  onended: (() => void) | null = null;
+}
+
+let microphone = new Microphone();
 const element: AudioElementLike & { played: number } = {
   srcObject: null,
   played: 0,
@@ -80,30 +85,134 @@ const element: AudioElementLike & { played: number } = {
   },
 };
 
+/** What the gate's Web Audio graph was made of: what feeds the worklet's inputs, and whether it was closed. */
+class GateContext {
+  static last: GateContext | null = null;
+  readonly sampleRate = 48_000;
+  readonly gated = new Track();
+  readonly inputs: { stream: unknown; input: number | undefined; connected: boolean }[] = [];
+  modules = 0;
+  closed = false;
+  readonly audioWorklet = {
+    addModule: async (url: string) => {
+      expect(url).toMatch(/^blob:/);
+      this.modules += 1;
+    },
+  };
+  constructor() {
+    GateContext.last = this;
+  }
+  async resume() {}
+  async close() {
+    this.closed = true;
+  }
+  createMediaStreamSource(stream: unknown) {
+    const input = { stream, input: undefined as number | undefined, connected: false };
+    this.inputs.push(input);
+    return {
+      connect: (_to: unknown, _output?: number, at?: number) => {
+        input.input = at;
+        input.connected = true;
+      },
+      disconnect: () => {
+        input.connected = false;
+      },
+    };
+  }
+  createMediaStreamDestination() {
+    return { stream: { getAudioTracks: () => [this.gated] }, connect() {}, disconnect() {} };
+  }
+}
+
+/** The worklet, as the page sees it: what it posts (the microphone's frames) and what the page posts back. */
+class GateNode {
+  static last: GateNode | null = null;
+  readonly posted: unknown[] = [];
+  readonly port = {
+    onmessage: null as ((event: { data: unknown }) => void) | null,
+    postMessage: (message: unknown) => void this.posted.push(message),
+  };
+  constructor(
+    readonly context: GateContext,
+    readonly name: string,
+  ) {
+    GateNode.last = this;
+  }
+  connect() {}
+  disconnect() {}
+  /** The audio thread posts this to the page. */
+  post(data: unknown) {
+    this.port.onmessage?.({ data });
+  }
+}
+
 function browser(mediaDevices: unknown = { getUserMedia: async () => ({ getAudioTracks: () => [microphone] }) }) {
+  microphone = new Microphone();
   vi.stubGlobal("RTCPeerConnection", Connection);
   vi.stubGlobal("MediaStream", class {});
+  vi.stubGlobal("AudioContext", GateContext);
+  vi.stubGlobal("AudioWorkletNode", GateNode);
   vi.stubGlobal("navigator", { mediaDevices });
+}
+
+/** A gate that marks what it passes, and counts the core's voice played. */
+function marking() {
+  return {
+    heard: 0,
+    voiced: 0,
+    pass(pcm: Int16Array): Int16Array {
+      this.heard += 1;
+      return pcm.map(() => 7);
+    },
+    played(pcm: Int16Array) {
+      this.voiced += pcm.length;
+    },
+  };
+}
+
+/** The voice, listening through `gate` until the returned stop is called. */
+async function listening(voice: ReturnType<typeof browserVoice>, gate = marking()) {
+  const stop = new AbortController();
+  const heard = voice.listen(gate, stop.signal);
+  heard.catch(() => {});
+  await until(() => GateNode.last !== null && GateNode.last.port.onmessage !== null);
+  return {
+    gate,
+    heard,
+    stop: async () => {
+      stop.abort();
+      await heard;
+    },
+  };
 }
 
 afterEach(() => {
   vi.unstubAllGlobals();
   element.srcObject = null;
+  GateNode.last = null;
 });
 
 describe("in a browser", () => {
-  it("sends the microphone, audio only, and offers once every ICE candidate is gathered", async () => {
+  it("sends what the gate passes of the microphone, audio only, once every ICE candidate is gathered", async () => {
     browser();
     const voice = browserVoice({ element, iceServers: ["stun:stun.example:3478"] });
     expect([voice.capture, voice.playback]).toEqual([true, true]);
+    const { gate, stop } = await listening(voice);
+    const node = GateNode.last as GateNode;
+    const context = GateContext.last as GateContext;
+    expect(context.inputs).toMatchObject([{ input: 0, connected: true }]); // the microphone feeds the worklet
+    node.post({ heard: new Int16Array(960).fill(1000) });
+    expect(gate.heard).toBe(1);
+    expect(node.posted).toEqual([new Int16Array(960).fill(7)]); // the gate's frame goes out, not the microphone's
     await voice.open({ capture: true, playback: true });
     const peer = await voice.createPeer(events());
     const pc = Connection.last as Connection;
     expect(pc.configuration).toEqual({ iceServers: [{ urls: "stun:stun.example:3478" }] });
-    expect(pc.tracks).toEqual([microphone]);
+    expect(pc.tracks).toEqual([context.gated]);
     expect(await peer.offer()).toEqual({ sdp: "v=0 no candidates yet + candidates", type: "offer" });
     await peer.accept({ sdp: "answer", type: "answer" });
     expect(pc.remote).toEqual({ sdp: "answer", type: "answer" });
+    await stop();
   });
 
   it("declares only the audio it has", () => {
@@ -129,19 +238,22 @@ describe("in a browser", () => {
     expect(pc.closed).toBe(true);
   });
 
-  it("without audio.capture allowed, receives without asking for the microphone", async () => {
-    const getUserMedia = vi.fn();
-    browser({ getUserMedia });
+  it("without audio.capture allowed, receives without sending the microphone", async () => {
+    browser();
     const voice = browserVoice();
+    const { stop } = await listening(voice);
     await voice.open({ capture: false, playback: true });
     await voice.createPeer(events());
-    expect(getUserMedia).not.toHaveBeenCalled();
+    expect((Connection.last as Connection).tracks).toEqual([]);
     expect((Connection.last as Connection).transceivers).toEqual(["audio"]);
+    await stop();
   });
 
-  it("plays the core's voice in the element, and stops the microphone when closed", async () => {
+  it("plays the core's voice in the element, and the gate hears it as it plays (W5)", async () => {
     browser();
     const voice = browserVoice({ element });
+    const { gate, stop } = await listening(voice);
+    const node = GateNode.last as GateNode;
     await voice.open({ capture: true, playback: true });
     const seen = events();
     const peer = await voice.createPeer(seen);
@@ -150,22 +262,59 @@ describe("in a browser", () => {
     expect(element.srcObject).toBe(stream);
     expect(element.played).toBeGreaterThan(0);
     expect(seen.log).toEqual(["audio"]);
+    expect((GateContext.last as GateContext).inputs).toContainEqual({ stream, input: 1, connected: true });
+    node.post({ played: new Int16Array(960).fill(3000) });
+    expect(gate.voiced).toBe(960); // the core's voice reaches the gate as it plays
     await peer.close();
     await voice.close();
     expect(element.srcObject).toBeNull();
+    expect((GateContext.last as GateContext).inputs.at(-1)?.connected).toBe(false);
+    await stop();
+  });
+
+  it("hears the microphone until stopped, then stops it and closes Web Audio; a microphone that ends fails", async () => {
+    browser();
+    const voice = browserVoice();
+    const first = await listening(voice);
+    await first.stop();
+    expect(microphone.stopped).toBe(true);
+    expect((GateContext.last as GateContext).closed).toBe(true);
+    browser();
+    const second = await listening(voice);
+    microphone.onended?.();
+    await expect(second.heard).rejects.toThrow(/microphone stopped/);
     expect(microphone.stopped).toBe(true);
   });
 
+  it("sends silence from a connection opened before the microphone is heard, then the microphone", async () => {
+    browser();
+    const voice = browserVoice();
+    await voice.open({ capture: true, playback: true }); // a person has not allowed the microphone yet
+    await voice.createPeer(events());
+    const context = GateContext.last as GateContext;
+    expect((Connection.last as Connection).tracks).toEqual([context.gated]);
+    expect(context.inputs).toEqual([]); // nothing of the room feeds it
+    const { stop } = await listening(voice);
+    expect(GateContext.last).toBe(context); // the same track, now fed by the microphone through the gate
+    expect(context.inputs).toMatchObject([{ input: 0, connected: true }]);
+    await stop();
+    expect(context.closed).toBe(false); // the connection still sends it
+    await voice.close();
+    expect(context.closed).toBe(true);
+  });
+
   it("fails clearly when the microphone cannot open", async () => {
+    const stop = new AbortController().signal;
     browser();
     vi.stubGlobal("navigator", {}); // an insecure context: no mediaDevices
-    await expect(browserVoice().open({ capture: true, playback: false })).rejects.toThrow(/https or localhost/);
+    await expect(browserVoice().listen(marking(), stop)).rejects.toThrow(/https or localhost/);
     browser({
       getUserMedia: async () => {
         throw new Error("NotAllowedError");
       },
     });
-    await expect(browserVoice().open({ capture: true, playback: false })).rejects.toThrow(/NotAllowedError/);
+    await expect(browserVoice().listen(marking(), stop)).rejects.toThrow(/NotAllowedError/);
+    expect(GateContext.last?.closed ?? true).toBe(true);
   });
 
   it("fails clearly where there is no WebRTC", async () => {
@@ -185,10 +334,12 @@ describe("the browser's camera", () => {
     expect(getUserMedia).not.toHaveBeenCalled();
     await camera.open();
     const voice = browserVoice({ element });
+    const { stop } = await listening(voice);
     await voice.open({ capture: true, playback: true });
     const peer = await camera.createPeer(events(), voice);
-    expect((Connection.last as Connection).tracks).toEqual([lens, microphone]);
+    expect((Connection.last as Connection).tracks).toEqual([lens, (GateContext.last as GateContext).gated]);
     await peer.close();
+    await stop();
     await camera.close();
     expect(lens.stopped).toBe(true);
     await camera.open();
@@ -278,12 +429,12 @@ describe("the bundled voice in a browser", () => {
   });
 
   it("is not there in a browser without Web Audio, nor when the page says it has no speaker", () => {
-    const codeVoice = (voice: ReturnType<typeof browserVoice>) => voice.codeVoice?.(new Messages("en"), quietLogger);
+    const recorded = (voice: ReturnType<typeof browserVoice>) => voice.recorded?.(new Messages("en"), quietLogger);
     expect(webAudioSpeaker()).toBeUndefined(); // Node has no AudioContext
-    expect(codeVoice(browserVoice())).toBeUndefined();
+    expect(recorded(browserVoice())).toBeUndefined();
     const speaker = webAudioSpeaker({ context: () => new Context() }) ?? null;
-    expect(codeVoice(browserVoice({ speaker }))).toBeDefined();
-    expect(codeVoice(browserVoice({ speaker, element: null }))).toBeUndefined();
-    expect(codeVoice(browserVoice({ speaker: null }))).toBeUndefined();
+    expect(recorded(browserVoice({ speaker }))).toBeDefined();
+    expect(recorded(browserVoice({ speaker, element: null }))).toBeUndefined();
+    expect(recorded(browserVoice({ speaker: null }))).toBeUndefined();
   });
 });

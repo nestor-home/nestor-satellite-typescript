@@ -347,18 +347,16 @@ describe("aloud", () => {
     expect(voice.opened).toEqual([]);
   });
 
-  it("pairs and links while the microphone waits for a person, and offers again once it opens", async () => {
+  it("pairs and links while the microphone waits for a person, and hears it once it opens", async () => {
     const { voice, core } = await voiced();
-    voice.openFailures = 2;
+    voice.listenFailures = 2;
     const warn = vi.fn();
     const { satellite } = await start([], { voice, logger: { ...silent, warn }, locale: "en" }, core);
     await greet(core, [AUDIO_CAPTURE, AUDIO_PLAYBACK]);
     await until(() => satellite.connected);
-    await core.audio.next();
-    expect(voice.opened).toHaveLength(3);
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining("The audio connection to Nestor failed (NotAllowedError"),
-    );
+    await until(() => voice.gate !== null);
+    expect(voice.listened).toBe(3);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("The microphone failed (NotAllowedError"));
   });
 
   it("offers audio again when it fails while the link is up, and hangs it up with the link", async () => {
@@ -698,23 +696,30 @@ describe("updates", () => {
 
 describe("observations", () => {
   it("are sent once welcomed, and follow what the household allowed", async () => {
-    const { core, satellite } = await start([PERSON_DETECTION, SPEECH_ACTIVITY]);
+    const { core, satellite } = await start([PERSON_DETECTION]);
     const link = await greet(core, [PERSON_DETECTION]);
     await until(() => satellite.connected);
     expect(satellite.personDetected(2, 0.9)).toBe(true);
     expect(await link.nextOfType("observation.person.detected")).toMatchObject({
       payload: { count: 2, confidence: 0.9 },
     });
-    expect(() => satellite.speechActivity(true)).toThrow(CapabilityNotAllowed);
+    link.welcome([]);
+    await until(() => satellite.welcome?.capabilities.size === 0);
+    expect(() => satellite.personDetected(2, 0.9)).toThrow(CapabilityNotAllowed);
   });
 
   it("need their capability declared, and are not queued while disconnected", () => {
+    const blind = new Satellite({
+      core: "http://127.0.0.1:9",
+      manifest: Manifest.of(DEVICE),
+      tokens: new MemoryTokenStore(),
+    });
+    expect(() => blind.personDetected(1, 0.9)).toThrow(CapabilityNotAllowed);
     const satellite = new Satellite({
       core: "http://127.0.0.1:9",
       manifest: Manifest.of(DEVICE, PERSON_DETECTION),
       tokens: new MemoryTokenStore(),
     });
-    expect(() => satellite.speechActivity(true)).toThrow(CapabilityNotAllowed);
     expect(satellite.personDetected(1, 0.9)).toBe(false);
     expect(() => satellite.personDetected(-1, 0.9)).toThrow();
   });
@@ -739,7 +744,7 @@ describe("the device code said aloud", () => {
     const { satellite: s } = await start([], { voice, pairing: { pollMs: 5 } }, core);
     expect(s.manifest.pairingMethods).toEqual(["device_code.speech", "enrollment.provisioning"]);
     await until(() => speaker.samples > 0);
-    expect(voice.opened).toEqual([]); // the speaker says the code; the microphone stays closed
+    expect(voice.opened).toEqual([]); // the speaker says the code; no audio connection before the link
     core.approve();
     await greet(core, []);
     const said = speaker.samples;
@@ -779,5 +784,194 @@ describe("the device code said aloud", () => {
     await greet(core, []);
     expect(said).toEqual(["Pairing code: 0, 4, 2, 1, 3, 7. I repeat: 0, 4, 2, 1, 3, 7."]);
     expect(speaker.samples).toBe(0);
+  });
+});
+
+describe("waking", () => {
+  /** A frame of the microphone at 16 kHz, 20 ms, every sample `value`. */
+  const frame = (value: number) => new Int16Array(320).fill(value);
+  const first = (pcm: Int16Array | null | undefined) => pcm?.[0];
+  /** Until the intent `id` is acknowledged: carried out. */
+  async function acked(link: CoreLink, id: string): Promise<void> {
+    while (((await link.nextOfType("ack")).payload as { of?: string }).of !== id) {}
+  }
+
+  /** Linked with its microphone allowed, the audio connected, the microphone heard once. */
+  async function linked(options: Partial<SatelliteOptions> = {}, allowed = [AUDIO_CAPTURE, AUDIO_PLAYBACK]) {
+    const voice = (options.voice as FakeVoice | undefined) ?? new FakeVoice();
+    const core = await FakeCore.start<AudioSession>({ voice });
+    const shown: string[] = [];
+    const warnings: string[] = [];
+    const run = await start(
+      [],
+      {
+        voice,
+        locale: "en",
+        logger: { ...silent, warn: (line) => warnings.push(line) },
+        body: { waking: (state) => shown.push(state) },
+        ...options,
+      },
+      core,
+    );
+    const link = await greet(core, allowed);
+    const session =
+      allowed.includes(AUDIO_CAPTURE) || allowed.includes(AUDIO_PLAYBACK) ? await core.audio.next() : null;
+    await until(() => run.satellite.audioConnections === (session === null ? 0 : 1) && voice.gate !== null);
+    voice.hear(frame(0));
+    return { ...run, voice, link, session, shown, warnings };
+  }
+
+  it("is asleep once welcomed: only silence goes out, nothing woke it (W1)", async () => {
+    const { voice, link, satellite, shown } = await linked();
+    expect(satellite.waking).toBe("asleep");
+    expect([...(voice.hear(frame(9000)) ?? [])].every((sample) => sample === 0)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(link.received.pending.some((m) => m.type === "observation.wake")).toBe(false);
+    expect(shown).toEqual([]);
+  });
+
+  it("wakes on a person's action: says so, shows it, and sends its microphone at once (W2, W3)", async () => {
+    const { voice, link, satellite, shown } = await linked();
+    expect(satellite.wake()).toBe(true);
+    expect(first(voice.hear(frame(1200)))).toBe(1200);
+    expect(await link.nextOfType("observation.wake")).toMatchObject({ payload: { by: "manual" } });
+    expect(satellite.waking).toBe("awake");
+    expect(shown).toEqual(["awake"]);
+    expect(satellite.wake()).toBe(true); // awake already: nothing more said
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(link.received.pending.some((m) => m.type === "observation.wake")).toBe(false);
+  });
+
+  it("wakes on its word, sending what it heard since the end of the word first (W2, W3)", async () => {
+    let heard = 0;
+    const word = {
+      delayMs: 40, // two frames
+      hear: (pcm: Int16Array) => {
+        heard += 1;
+        return pcm[0] === 5 ? { word: "Hey Jarvis", score: 0.93 } : null;
+      },
+    };
+    const { voice, link } = await linked({ wakeWord: word });
+    for (const value of [1, 2, 3, 4]) expect(first(voice.hear(frame(value)))).toBe(0);
+    expect(first(voice.hear(frame(5)))).toBe(0); // the word ends here: it is heard on the device only
+    expect(await link.nextOfType("observation.wake")).toMatchObject({
+      payload: { by: "word", word: "Hey Jarvis", score: 0.93 },
+    });
+    const sent = [6, 7, 8].map((value) => first(voice.hear(frame(value))));
+    expect(sent).toEqual([4, 5, 6]); // what followed the word, then the room as it comes: nothing lost
+    const before = heard;
+    voice.hear(frame(5));
+    expect(heard).toBe(before); // awake, the word is not listened for: said again, it changes nothing (W4)
+  });
+
+  it("catches up over the silence it kept, with a voice activity, never over speech (W3)", async () => {
+    const word = { delayMs: 300, hear: (pcm: Int16Array) => (pcm[0] === 20 ? { word: "Nestor", score: 1 } : null) };
+    const vad = { speech: (pcm: Int16Array) => (pcm[0] ?? 0) >= 1000 };
+    const { voice } = await linked({ wakeWord: word, vad });
+    for (let value = 1; value <= 20; value++) voice.hear(frame(value)); // frames 6 to 20 are kept: 300 ms
+    // Speech starts: the voice activity tells it 100 ms late, so the 5 frames before it are kept.
+    expect(first(voice.hear(frame(1000)))).toBe(16);
+    expect(first(voice.hear(frame(1001)))).toBe(17);
+  });
+
+  it("goes back to sleep on intent.sleep, whatever its reason, acknowledged (W4)", async () => {
+    const { voice, link, satellite, shown } = await linked();
+    for (const payload of [{ reason: "answered" }, { reason: "a reason of a newer core" }]) {
+      satellite.wake();
+      link.send(message("intent.sleep", payload, `s-${payload.reason}`));
+      await acked(link, `s-${payload.reason}`);
+      expect(satellite.waking).toBe("asleep");
+      expect(first(voice.hear(frame(1200)))).toBe(0);
+    }
+    expect(shown).toEqual(["awake", "asleep", "awake", "asleep"]);
+  });
+
+  it("is cut off by a person: back to sleep, the core told (W4)", async () => {
+    const { voice, link, satellite } = await linked();
+    expect(satellite.cancel()).toBe(false); // asleep: nothing to cut off
+    satellite.wake();
+    expect(satellite.cancel()).toBe(true);
+    expect(await link.nextOfType("observation.wake.cancelled")).toMatchObject({ payload: {} });
+    expect(first(voice.hear(frame(1200)))).toBe(0);
+  });
+
+  it("goes back to sleep when its audio or its link is lost (W4)", async () => {
+    const { core, link, session, satellite } = await linked();
+    satellite.wake();
+    session?.drop();
+    await until(() => satellite.waking === "asleep");
+    await core.audio.next();
+    await until(() => satellite.audioConnections === 2);
+    satellite.wake();
+    link.drop();
+    await until(() => satellite.waking === "asleep");
+  });
+
+  it("listens when the core asks right after its voice played, and confirms it; never before (W5)", async () => {
+    const { voice, link, session, satellite } = await linked();
+    link.send(message("intent.listen", {}, "l-1"));
+    await acked(link, "l-1");
+    expect(satellite.waking).toBe("asleep"); // it played nothing: the core cannot open its microphone
+    session?.speak();
+    link.send(message("intent.listen", {}, "l-2"));
+    expect(await link.nextOfType("observation.wake")).toMatchObject({ payload: { by: "listen" } });
+    expect(satellite.waking).toBe("awake");
+    expect(first(voice.hear(frame(1200)))).toBe(1200);
+    satellite.cancel(); // cut off: what the core said last no longer opens it
+    link.send(message("intent.listen", {}, "l-3"));
+    await acked(link, "l-3");
+    expect(satellite.waking).toBe("asleep");
+  });
+
+  it("reports when people speak while it sleeps, with a voice activity, sending no sound (W6)", async () => {
+    const vad = { speech: (pcm: Int16Array) => (pcm[0] ?? 0) >= 1000 };
+    const { voice, link, satellite } = await linked({ vad }, [AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY]);
+    expect(satellite.manifest.has(SPEECH_ACTIVITY)).toBe(true);
+    for (let i = 0; i < 9; i++) voice.hear(frame(1000)); // 180 ms: not yet
+    voice.hear(frame(1000));
+    expect(await link.nextOfType("observation.speech.activity")).toMatchObject({ payload: { active: true } });
+    for (let i = 0; i < 50; i++) expect(first(voice.hear(frame(0)))).toBe(0); // a second of silence
+    expect(await link.nextOfType("observation.speech.activity")).toMatchObject({ payload: { active: false } });
+  });
+
+  it("woken while Nestor cannot be reached, says so aloud and sleeps on", async () => {
+    const speaker = new RecordingSpeaker();
+    const voice = new FakeVoice({ speaker });
+    const warnings: string[] = [];
+    const core = await FakeCore.start<AudioSession>({ voice });
+    const { satellite } = await start(
+      [],
+      { voice, locale: "en", logger: { ...silent, warn: (l) => warnings.push(l) } },
+      core,
+    );
+    await until(() => voice.gate !== null);
+    voice.hear(frame(0)); // its microphone is heard before any link
+    expect(satellite.wake()).toBe(false);
+    expect(satellite.waking).toBe("asleep");
+    expect(warnings).toContain("Woken, but Nestor cannot be reached: back to sleep.");
+    await until(() => speaker.samples > 16_000); // "I can't reach Nestor right now.", over a second
+  });
+
+  it("woken on a core that does not take its microphone, only says so in its log", async () => {
+    const speaker = new RecordingSpeaker();
+    const { satellite, warnings } = await linked({ voice: new FakeVoice({ speaker }) }, [AUDIO_PLAYBACK]);
+    expect(satellite.wake()).toBe(false);
+    expect(warnings).toContain("Woken, but Nestor does not take this device's microphone: back to sleep.");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(speaker.samples).toBe(0);
+  });
+
+  it("needs a microphone to wake, and to listen for a word or for speech", () => {
+    const make = (options: Partial<SatelliteOptions>) =>
+      new Satellite({ core: "http://c", manifest: Manifest.of(DEVICE), tokens: new MemoryTokenStore(), ...options });
+    expect(() => make({}).wake()).toThrow(CapabilityNotAllowed);
+    const vad = { speech: () => false };
+    const wakeWord = { hear: () => null };
+    expect(() => make({ voice: new FakeVoice({ capture: false }), vad })).toThrow(/a vad listens to the microphone/);
+    expect(() => make({ wakeWord })).toThrow(/a wake word listens to the microphone/);
+    expect(make({ voice: new FakeVoice(), vad }).manifest.has(SPEECH_ACTIVITY)).toBe(true);
+    expect(() => make({ voice: new FakeVoice(), manifest: Manifest.of(DEVICE, SPEECH_ACTIVITY) })).toThrow(
+      /audio.speech_activity is declared: it needs a vad/,
+    );
   });
 });

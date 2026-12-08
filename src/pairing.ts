@@ -14,6 +14,7 @@
  * long as the core asks.
  */
 
+import type { RecordedVoice } from "./audio.js";
 import { groupEnrollmentCode, readEnrollment } from "./codes.js";
 import { Messages } from "./i18n.js";
 import { describe, type Logger, quietLogger } from "./log.js";
@@ -70,16 +71,10 @@ export interface PairingOutputs {
   /** Say `text` aloud, in the device's voice. Declares `device_code.speech`. */
   readonly speak?: ((text: string) => void) | undefined;
   /**
-   * Say the device code with the bundled voice (`SpokenCode`), when there is no `speak`: a new code
+   * Say the device code with the bundled voice (`BundledVoice`), when there is no `speak`: a new code
    * replaces the one being said, and it stops once pairing ends. Declares `device_code.speech`.
    */
-  readonly voice?: CodeVoice | undefined;
-}
-
-/** What says a device code aloud by itself (`SpokenCode`). */
-export interface CodeVoice {
-  say(code: string): void;
-  stop(): void;
+  readonly voice?: RecordedVoice | undefined;
 }
 
 /** What the core said when it handed out the token. */
@@ -430,7 +425,7 @@ export class Pairing {
     this.logger.warn(this.messages.format("device-code-log", { code }));
     if (display) this.output(() => display(code, this.messages.format("device-code-display")));
     if (speak) this.output(() => speak(this.messages.format("device-code-speech", { digits: [...code].join(", ") })));
-    else if (voice) this.output(() => voice.say(code));
+    else if (voice) this.output(() => voice.sayCode(code));
     if (!display && !speak && !voice) this.logger.warn(this.messages.format("headless-hint"));
   }
 
@@ -530,6 +525,40 @@ export class Pairing {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The delay between attempts: it doubles up to its longest, and starts over after a success. */
+export class Backoff {
+  private delay: number;
+
+  constructor(private readonly bounds: readonly [number, number]) {
+    this.delay = bounds[0];
+  }
+
+  /** The delay the next `wait` sleeps, in milliseconds. */
+  get ms(): number {
+    return this.delay;
+  }
+
+  /** It worked: the next delay is the shortest. */
+  reset(): void {
+    this.delay = this.bounds[0];
+  }
+
+  /** It failed again: the next delay doubles, up to the longest. */
+  grow(): void {
+    this.delay = Math.min(this.delay * 2, this.bounds[1]);
+  }
+
+  /** Sleep the current delay; `false` when `signal` aborted meanwhile. */
+  async wait(signal?: AbortSignal): Promise<boolean> {
+    try {
+      await sleep(this.delay, signal);
+      return true;
+    } catch {
+      return false;
+    }
+  }
 }
 
 /** Waits `ms`; rejects with the signal's reason when it aborts. */

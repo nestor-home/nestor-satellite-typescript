@@ -1,8 +1,9 @@
 /**
- * The device code said aloud by the SDK itself (`device_code.speech`), offline: short recorded clips
- * played one after another through the device's speaker.
+ * What the SDK says aloud by itself, offline, from short recorded clips played one after another
+ * through the device's speaker: the device code (`device_code.speech`), and the sentences of
+ * `RecordedSentence` (Nestor cannot be reached), each from one clip.
  *
- * The sentence is the catalogue's `device-code-speech`. Formatted with a placeholder for the digits,
+ * The code's sentence is the catalogue's `device-code-speech`. Formatted with a placeholder for the digits,
  * it splits into pieces of text and digit slots; each piece of text, and each digit, has a clip in
  * the package's `voice/` folder, listed with the pauses in `voice/index.json`. The Python and Rust
  * SDKs ship the same clips (recorded by nestor-satellite-python's `scripts/voice.py`) and read them
@@ -12,6 +13,7 @@
  * `AudioSink`, `browserVoice` plays them with Web Audio.
  */
 
+import type { RecordedSentence, RecordedVoice } from "../audio.js";
 import { Messages } from "../i18n.js";
 import { describe, type Logger, quietLogger } from "../log.js";
 
@@ -147,16 +149,16 @@ const realClock: Clock = {
     }),
 };
 
-export interface SpokenCodeOptions {
+export interface BundledVoiceOptions {
   readonly logger?: Logger;
   readonly clock?: Clock;
 }
 
 /**
- * Says a device code through a `Speaker`, in real time, in the background: at most `AHEAD_MS` of
- * audio waits in the speaker, so a new code or `stop` cuts it at once.
+ * Says a device code or a sentence through a `Speaker`, in real time, in the background: at most
+ * `AHEAD_MS` of audio waits in the speaker, so the next one or `stop` cuts it at once.
  */
-export class SpokenCode {
+export class BundledVoice implements RecordedVoice {
   private readonly logger: Logger;
   private readonly clock: Clock;
   private index: Promise<VoiceIndex> | null = null;
@@ -166,25 +168,34 @@ export class SpokenCode {
   constructor(
     readonly speaker: Speaker,
     readonly messages: Messages,
-    options: SpokenCodeOptions = {},
+    options: BundledVoiceOptions = {},
   ) {
     this.logger = options.logger ?? quietLogger;
     this.clock = options.clock ?? realClock;
   }
 
-  /** Whether a code is being said. */
+  /** Whether something is being said. */
   get speaking(): boolean {
     return this.current !== null;
   }
 
-  /** Say `code`, instead of the code being said. */
-  say(code: string): void {
+  /** Say `code`, instead of what is being said. */
+  sayCode(code: string): void {
+    this.speak((index) => announcement(this.messages, code, index));
+  }
+
+  /** Say a recorded sentence, in the messages' language (English when the voice has no clips in it). */
+  say(sentence: RecordedSentence): void {
+    this.speak((index) => [{ clip: clipKey(voiceMessages(this.messages, index).format(sentence)) }]);
+  }
+
+  private speak(steps: (index: VoiceIndex) => Step[]): void {
     this.stop();
     const stop = new AbortController();
-    const done = this.play(code, stop.signal).then(
+    const done = this.play(steps, stop.signal).then(
       () => {},
       (error: unknown) => {
-        if (!stop.signal.aborted) this.logger.warn(`the device code could not be said: ${describe(error)}`);
+        if (!stop.signal.aborted) this.logger.warn(this.messages.format("voice-failed", { error: describe(error) }));
       },
     );
     const current = { stop, done };
@@ -194,7 +205,7 @@ export class SpokenCode {
     });
   }
 
-  /** Stop saying the code, at once. */
+  /** Stop saying it, at once. */
   stop(): void {
     const current = this.current;
     if (current === null) return;
@@ -203,17 +214,17 @@ export class SpokenCode {
     this.speaker.flush?.();
   }
 
-  /** Resolves once the code has been said, or cut. */
+  /** Resolves once it has been said, or cut. */
   async finished(): Promise<void> {
     await this.current?.done;
   }
 
-  private async play(code: string, signal: AbortSignal): Promise<void> {
+  private async play(said: (index: VoiceIndex) => Step[], signal: AbortSignal): Promise<void> {
     const index = await this.loadIndex();
     const clips = index.languages[voiceMessages(this.messages, index).locale] ?? {};
     const rate = this.speaker.sampleRate;
     const steps = await Promise.all(
-      announcement(this.messages, code, index).map((step) => {
+      said(index).map((step) => {
         if ("pauseMs" in step) return new Int16Array(Math.round((rate * step.pauseMs) / 1000));
         const path = clips[step.clip];
         if (path === undefined) throw new Error(`no clip says ${JSON.stringify(step.clip)}`);
@@ -239,7 +250,7 @@ export class SpokenCode {
   private loadIndex(): Promise<VoiceIndex> {
     this.index ??= this.speaker.load("index.json").then((bytes) => JSON.parse(new TextDecoder().decode(bytes)));
     this.index.catch(() => {
-      this.index = null; // try again with the next code
+      this.index = null; // try again with the next one
     });
     return this.index;
   }

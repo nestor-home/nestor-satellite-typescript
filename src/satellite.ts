@@ -24,6 +24,12 @@
  * The voice is offered only when the welcome says the core talks with the device (`voice`); without,
  * its microphone and speaker only serve calls.
  *
+ * A voice with a microphone is heard for the satellite's whole life, on the device: it goes to the
+ * core only while the device is awake (`./wake.ts`, rules W1 to W6), from its `wakeWord` or `wake()`
+ * (a button, a touch) until the core puts it to sleep, or `cancel()`; otherwise silence. Woken while
+ * Nestor cannot be reached, a device with a speaker says so with the bundled voice. A `vad` declares
+ * `audio.speech_activity`: asleep, the device says when people speak, sending no sound.
+ *
  * An `updater` declares `device.update`: once welcomed with it allowed, the satellite says where its
  * software stands and installs the newer version it found when a person asks (`./update.ts`).
  *
@@ -32,7 +38,14 @@
  * the core opens on the link (`./media.ts`, rules M1 to M6).
  */
 
-import { type MediaNeeds, type Peer, type SessionDescription, type Voice, VoiceHold } from "./audio.js";
+import {
+  type MediaNeeds,
+  type Peer,
+  type RecordedVoice,
+  type SessionDescription,
+  type Voice,
+  VoiceHold,
+} from "./audio.js";
 import { type Body, callBody } from "./body.js";
 import { readEnrollment } from "./codes.js";
 import { Dispatcher, type TextDisplay } from "./dispatch.js";
@@ -41,7 +54,7 @@ import { LINK_CLOSE, linkUrl, OPEN, platformWebSocket, type WebSocketConstructor
 import { describe, type Logger, quietLogger } from "./log.js";
 import type { Camera, MediaIndicator, MediaSessions } from "./media.js";
 import {
-  type CodeVoice,
+  Backoff,
   type EnrollOutcome,
   type Fetch,
   HttpError,
@@ -70,13 +83,13 @@ import {
 } from "./protocol.js";
 import type { TokenStore } from "./tokens.js";
 import { SoftwareUpdates, UPDATE_CHECK_MS, type Updater } from "./update.js";
+import { type VoiceActivity, WakeGate, type WakeWord, type Waking } from "./wake.js";
 import {
   hello,
   type MediaIntent,
   parseAnswer,
   personDetected,
   type SatelliteMessage,
-  speechActivity,
   textInput,
   type Welcome,
 } from "./wire.js";
@@ -157,6 +170,17 @@ export interface SatelliteOptions {
    */
   readonly voice?: Voice;
   /**
+   * Listens for a word on the device, in the voice's microphone: woken by it, the device sends its
+   * microphone to the core. This SDK bundles no engine.
+   */
+  readonly wakeWord?: WakeWord;
+  /**
+   * Tells speech from silence on the device, in the voice's microphone: declares
+   * `audio.speech_activity` (asleep, it says when people speak, sending no sound), and lets the
+   * stream catch up after the word.
+   */
+  readonly vad?: VoiceActivity;
+  /**
    * Films in the sessions a person opens, and takes still pictures: `browserCamera()`
    * (`@nestor-home/satellite/video`). Declares `video.capture`.
    */
@@ -189,13 +213,14 @@ const PROVIDED = [
   [TEXT_DISPLAY, "a text.display callback"],
   [AUDIO_CAPTURE, "a voice with a microphone"],
   [AUDIO_PLAYBACK, "a voice with a speaker"],
+  [SPEECH_ACTIVITY, "a vad"],
   [UPDATE, "an updater"],
   [VIDEO_CAPTURE, "a camera"],
   [MEDIA_INDICATOR, "an onMedia callback"],
 ] as const;
 
 /** What a driver gives a satellite, from which its capabilities follow. */
-export type Provided = Pick<SatelliteOptions, "text" | "voice" | "updater" | "camera" | "onMedia">;
+export type Provided = Pick<SatelliteOptions, "text" | "voice" | "wakeWord" | "vad" | "updater" | "camera" | "onMedia">;
 
 /**
  * The manifest with the `text.*`, `audio.*`, `device.update`, `video.capture` and `media.indicator`
@@ -203,11 +228,21 @@ export type Provided = Pick<SatelliteOptions, "text" | "voice" | "updater" | "ca
  */
 export function providedCapabilities(manifest: Manifest, given: Provided = {}): Manifest {
   const { text = {}, voice } = given;
+  const listeners = [
+    ["a wake word", given.wakeWord],
+    ["a vad", given.vad],
+  ] as const;
+  for (const [name, listener] of listeners) {
+    if (listener !== undefined && voice?.capture !== true) {
+      throw new ProtocolError(`${name} listens to the microphone: give a voice with one`);
+    }
+  }
   const has: Record<(typeof PROVIDED)[number][0], boolean> = {
     [TEXT_INPUT]: text.input === true,
     [TEXT_DISPLAY]: text.display !== undefined,
     [AUDIO_CAPTURE]: voice?.capture === true,
     [AUDIO_PLAYBACK]: voice?.playback === true,
+    [SPEECH_ACTIVITY]: given.vad !== undefined,
     [UPDATE]: given.updater !== undefined,
     [VIDEO_CAPTURE]: given.camera !== undefined,
     [MEDIA_INDICATOR]: given.onMedia !== undefined,
@@ -256,6 +291,10 @@ export class Satellite {
   private readonly pairing: Pairing;
   private readonly backoff: readonly [number, number];
   private readonly updates: SoftwareUpdates | null;
+  /** Between the microphone and the core, for a voice with one. */
+  private readonly gate: WakeGate | null;
+  /** The bundled voice, on a voice with a speaker. */
+  private readonly recorded: RecordedVoice | undefined;
   /** Sends on the welcomed link; `null` while there is none. */
   private sender: ((message: SatelliteMessage) => boolean) | null = null;
   private running = false;
@@ -272,6 +311,18 @@ export class Satellite {
     this.messages = new Messages(options.locale);
     const manifest = providedCapabilities(options.manifest, options);
     this.updates = options.updater ? new SoftwareUpdates(options.updater, this.messages, this.logger) : null;
+    this.recorded = options.voice?.playback ? options.voice.recorded?.(this.messages, this.logger) : undefined;
+    this.gate = options.voice?.capture
+      ? new WakeGate({
+          word: options.wakeWord,
+          vad: options.vad,
+          send: (capability, message) => this.offer(capability, message),
+          changed: (state) => this.call(() => this.body.waking?.(state)),
+          unreachable: () => this.unreachable(),
+          messages: this.messages,
+          logger: this.logger,
+        })
+      : null;
     const voice = this.codeVoice(setup);
     this.manifest = manifest.withPairingMethods(pairingMethods(setup, voice !== undefined));
     const identify = this.body.identify?.bind(this.body);
@@ -297,10 +348,9 @@ export class Satellite {
   }
 
   /** The bundled voice, when it says the device code: a speaker, and neither `speak` nor (by default) a screen. */
-  private codeVoice(setup: PairingSetup): CodeVoice | undefined {
-    const { voice } = this.options;
+  private codeVoice(setup: PairingSetup): RecordedVoice | undefined {
     const wanted = setup.speak === undefined && (setup.voice ?? setup.display === undefined);
-    const spoken = wanted && voice?.playback ? voice.codeVoice?.(this.messages, this.logger) : undefined;
+    const spoken = wanted ? this.recorded : undefined;
     if (setup.voice === true && spoken === undefined) {
       throw new ProtocolError("pairing.voice needs a voice with a speaker");
     }
@@ -342,9 +392,10 @@ export class Satellite {
   async run(signal?: AbortSignal): Promise<void> {
     if (this.running) throw new Error("this satellite is already running");
     this.running = true;
-    const [first, longest] = this.backoff;
+    const hearing = new AbortController();
+    const heard = this.gate === null ? Promise.resolve() : this.hear(this.gate, hearing.signal);
     try {
-      let delay = first;
+      const backoff = new Backoff(this.backoff);
       while (!signal?.aborted) {
         let welcomed = false;
         try {
@@ -366,15 +417,15 @@ export class Satellite {
           if (error instanceof PairingError || error instanceof LinkReplaced) throw error;
           this.logger.warn(this.messages.format("link-failed", { error: describe(error) }));
         }
-        delay = welcomed ? first : Math.min(delay * 2, longest);
-        try {
-          await sleep(delay, signal);
-        } catch {
-          break;
-        }
+        if (welcomed) backoff.reset();
+        else backoff.grow();
+        if (!(await backoff.wait(signal))) break;
       }
     } finally {
       this.running = false;
+      hearing.abort();
+      await heard;
+      this.recorded?.stop();
       await this.options.voice
         ?.close()
         .catch((error: unknown) => this.logger.debug(`closing the voice: ${describe(error)}`));
@@ -398,17 +449,81 @@ export class Satellite {
     return this.sender?.(message) ?? false;
   }
 
-  /** Report that voice activity started or stopped on the device. */
-  speechActivity(active: boolean): boolean {
-    this.allowed(SPEECH_ACTIVITY, "this observation");
-    const message = speechActivity(active);
-    return this.sender?.(message) ?? false;
+  /** Where the microphone stands: asleep (only silence goes out) or awake (it goes to the core). */
+  get waking(): Waking {
+    return this.microphone().state;
+  }
+
+  /**
+   * A person woke the device (a button, a touch, its program): its microphone goes to the core at
+   * once, until the core puts it to sleep or `cancel`. `false` when it cannot: no link or audio to
+   * the core (a device with a speaker says so aloud), the microphone not open, or a call has it.
+   */
+  wake(): boolean {
+    return this.microphone().wake();
+  }
+
+  /** A person cut the device off while awake: back to sleep, the core told. `false` when it was not awake. */
+  cancel(): boolean {
+    return this.microphone().cancel();
+  }
+
+  private microphone(): WakeGate {
+    if (this.gate === null) throw new CapabilityNotAllowed("waking needs a voice with a microphone");
+    return this.gate;
   }
 
   private allowed(capability: string, what: string): void {
-    const allowed = this.welcome?.capabilities ?? this.manifest.names;
-    if (!this.manifest.has(capability) || !allowed.has(capability)) {
+    if (!this.allows(capability)) {
       throw new CapabilityNotAllowed(`${what} needs the ${capability} capability, declared and allowed`);
+    }
+  }
+
+  private allows(capability: string): boolean {
+    const allowed = this.welcome?.capabilities ?? this.manifest.names;
+    return this.manifest.has(capability) && allowed.has(capability);
+  }
+
+  /** A message the SDK sends of itself: `false` when not connected or not allowed. */
+  private offer(capability: string, message: SatelliteMessage): boolean {
+    return this.allows(capability) && (this.sender?.(message) ?? false);
+  }
+
+  /** The microphone, heard for the satellite's life, opened again with a growing delay when it fails. */
+  private async hear(gate: WakeGate, stop: AbortSignal): Promise<void> {
+    const voice = this.options.voice as Voice;
+    const backoff = new Backoff(this.backoff);
+    while (!stop.aborted) {
+      try {
+        await voice.listen(gate, stop);
+      } catch (error) {
+        if (gate.hearing) backoff.reset(); // it heard: a later failure starts over from the shortest delay
+        if (!stop.aborted) {
+          const seconds = backoff.ms / 1000;
+          this.logger.warn(this.messages.format("microphone-failed", { error: describe(error), seconds }));
+        }
+      } finally {
+        gate.deaf();
+      }
+      if (!(await backoff.wait(stop))) break;
+      backoff.grow();
+    }
+  }
+
+  /**
+   * Woken with no audio to the core. With no link at all, Nestor cannot be reached: the device says
+   * so with the bundled voice. Linked, it only logs why: the core does not take this microphone, or
+   * its audio is not connected yet.
+   */
+  private unreachable(): void {
+    const welcome = this.connected ? this.welcome : null;
+    if (welcome === null) {
+      this.logger.warn(this.messages.format("core-unreachable"));
+      if (this.recorded !== undefined && !this.recorded.speaking) this.recorded.say("core-unreachable-speech");
+    } else if (!(welcome.voice && welcome.capabilities.has(AUDIO_CAPTURE))) {
+      this.logger.warn(this.messages.format("wake-not-allowed"));
+    } else {
+      this.logger.warn(this.messages.format("wake-no-audio"));
     }
   }
 
@@ -487,7 +602,16 @@ export class Satellite {
       void Promise.resolve().then(() => updates.install(version, send)); // after the ack
     };
     const media = (id: string, intent: MediaIntent) => void sessions.then((live) => live?.handle(id, intent));
-    const dispatcher = new Dispatcher(this.body, send, this.logger, this.options.text?.display, update, media);
+    const gate = this.gate;
+    const dispatcher = new Dispatcher(
+      this.body,
+      send,
+      this.logger,
+      this.options.text?.display,
+      update,
+      media,
+      gate?.handle.bind(gate),
+    );
     socket.onopen = () => {
       this.connections += 1;
       send(hello(this.manifest, token));
@@ -529,6 +653,7 @@ export class Satellite {
               offer: (session, offer, stop) => this.offerMedia(session, offer, token, stop),
               send,
               voiceHold: hold,
+              gate,
               onMedia,
               messages: this.messages,
               logger: this.logger,
@@ -597,8 +722,7 @@ export class Satellite {
     stop: AbortSignal,
     refused: () => void,
   ): Promise<void> {
-    const [first, longest] = this.backoff;
-    let delay = first;
+    const backoff = new Backoff(this.backoff);
     while (!stop.aborted) {
       let peer: Peer | null = null;
       let finish: (reason: string) => void = () => {};
@@ -616,8 +740,9 @@ export class Satellite {
         });
         await peer.accept(await this.offerAudio(await peer.offer(), token, stop));
         this.audioConnections += 1;
-        delay = first;
+        backoff.reset();
         this.logger.info("audio connected");
+        if (needs.capture) this.gate?.use("assistant");
         const reason = await over;
         if (!stop.aborted) this.logger.warn(this.messages.format("audio-failed", { error: reason }));
       } catch (error) {
@@ -628,16 +753,13 @@ export class Satellite {
         }
         this.logger.warn(this.messages.format("audio-failed", { error: describe(error) }));
       } finally {
+        this.gate?.use(null); // asleep without its audio (W4)
         stop.removeEventListener("abort", linkEnded);
         await peer?.close();
         await voice.close().catch((error: unknown) => this.logger.debug(`closing the voice: ${describe(error)}`));
       }
-      try {
-        await sleep(delay, stop);
-      } catch {
-        break;
-      }
-      delay = Math.min(delay * 2, longest);
+      if (!(await backoff.wait(stop))) break;
+      backoff.grow();
     }
   }
 

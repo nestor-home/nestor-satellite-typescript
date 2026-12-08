@@ -43,21 +43,34 @@ satellite.run();
 form.onsubmit = () => satellite.sendText(input.value); // a turn of the kitchen's conversation
 ```
 
-To talk aloud too, give it a voice (declares `audio.capture` and `audio.playback`). The microphone
-opens only once Nestor allows audio, never while pairing:
+To talk aloud too, give it a voice (declares `audio.capture` and `audio.playback`):
 
 ```ts
 import { browserVoice } from "@nestor-home/satellite/voice";
 
-const satellite = new Satellite({ ...options, voice: browserVoice() });
-button.onclick = () => satellite.run(); // a click: browsers only play sound after a gesture
+const satellite = new Satellite({
+  ...options,
+  voice: browserVoice(),
+  body: { waking: (state) => (talk.dataset.waking = state) }, // asleep or awake: show that it listens
+});
+start.onclick = () => satellite.run(); // a click: browsers only play sound after a gesture
+talk.onpointerdown = () => satellite.cancel() || satellite.wake(); // tap to talk, tap again to cut off
 ```
 
+The microphone goes to Nestor only while the device is awake; asleep, it sends silence. Something
+wakes it: a person through its program (`wake()`: a button, a touch), or its word, heard on the
+device by the `wakeWord` you give it. Nestor puts it back to sleep once it has answered, and may keep
+listening right after a question it asked aloud. A device with no trigger never sends its microphone
+otherwise. Woken while Nestor cannot be reached, a device with a speaker says so in the bundled voice.
+The SDK bundles no wake word engine nor voice activity detector: plug your own (`WakeWord`,
+`VoiceActivity`, which also declares `audio.speech_activity`). See
+[Waking](https://nestorhome.dev/docs/satellites/protocol/) in the protocol.
+
 In Node, the machine's microphone and speaker, with nothing to write (`--text` to write in the
-terminal too, `--no-voice` for the terminal alone):
+terminal too, `--no-voice` for the terminal alone); `--enter-to-talk` wakes it with Enter:
 
 ```bash
-NESTOR_PAIRING_URI='nestor+http://nestor.local:8471/?code=K7QF2M9X' npx nestor-satellite run --room salon
+NESTOR_PAIRING_URI='nestor+http://nestor.local:8471/?code=K7QF2M9X' npx nestor-satellite run --room salon --enter-to-talk
 ```
 
 A camera (`@nestor-home/satellite/video`, declares `video.capture`) films only in a session a person
@@ -85,7 +98,7 @@ newer versions at the software's own source and installs them, and Nestor's admi
 manifest names that software (`software`, this SDK by default; a driver published as its own package
 names it).
 
-The recorded voice that says device codes is shared under CC BY 4.0: see
+The recorded voice that says device codes, and that Nestor cannot be reached, is shared under CC BY 4.0: see
 [`voice/LICENSE`](voice/LICENSE).
 
 ## Development

@@ -50,6 +50,15 @@ describe("what a satellite sends", () => {
     expect(() => wire.personDetected(1, Number.NaN)).toThrow(ProtocolError);
     expect(wire.personDetected(0, 0).payload).toEqual({ count: 0, confidence: 0 });
   });
+
+  it("says what woke the device: a word comes with its score, and only with a wake by word", () => {
+    expect(wire.wake("word", "Hey Jarvis", 0.9).payload).toEqual({ by: "word", word: "Hey Jarvis", score: 0.9 });
+    expect(wire.wake("manual").payload).toEqual({ by: "manual" });
+    expect(() => wire.wake("word", "", 0.9)).toThrow(ProtocolError);
+    expect(() => wire.wake("word", "é".repeat(65), 0.9)).toThrow(ProtocolError);
+    expect(() => wire.wake("word", "Nestor", 1.2)).toThrow(ProtocolError);
+    expect(() => (wire.wake as (by: string, word?: string) => unknown)("listen", "Nestor")).toThrow(ProtocolError);
+  });
 });
 
 describe("reading the core", () => {
@@ -95,6 +104,17 @@ describe("reading the core", () => {
     expect(wire.parse(of("intent.expression", { expression: "joy" })).message).toMatchObject({ intensity: 1 });
   });
 
+  it("puts the device to sleep on any intent.sleep, a reason it does not know or none included", () => {
+    expect(wire.parse(of("intent.sleep", { reason: "no_speech" })).message).toEqual({
+      type: "intent.sleep",
+      reason: "no_speech",
+    });
+    expect(wire.parse(of("intent.sleep", { reason: "bored", extra: 1 })).message).toEqual({
+      type: "intent.sleep",
+      reason: null,
+    });
+  });
+
   it("ignores a message type it does not know, so that a newer core does not break it", () => {
     expect(wire.parse(of("intent.dance", { style: "waltz" }))).toEqual({ id: "m-1", message: null });
   });
@@ -128,6 +148,7 @@ describe("reading the core", () => {
     ["video that is not a boolean", of("intent.media.open", { session: "s", video: 1, audio: false, max_s: 9 })],
     ["an empty session", of("intent.media.close", { session: "" })],
     ["a snapshot with a payload", of("intent.media.snapshot", { size: 2 })],
+    ["a listen with a payload", of("intent.listen", { seconds: 3 })],
   ])("refuses a known message with %s", (_case, data) => {
     expect(() => wire.parse(data)).toThrow(ProtocolError);
   });

@@ -10,7 +10,16 @@
  * `@nestor-home/satellite/video`.
  */
 
-export type { MediaNeeds, Peer, PeerEvents, SessionDescription, Voice } from "./audio.js";
+export type {
+  Gate,
+  MediaNeeds,
+  Peer,
+  PeerEvents,
+  RecordedSentence,
+  RecordedVoice,
+  SessionDescription,
+  Voice,
+} from "./audio.js";
 export type { Body } from "./body.js";
 export {
   DEVICE_CODE,
@@ -33,7 +42,6 @@ export {
 export { type Logger, quietLogger } from "./log.js";
 export type { Camera, MediaIndicator } from "./media.js";
 export {
-  type CodeVoice,
   type EnrollOutcome,
   type Fetch,
   HttpError,
@@ -102,4 +110,10 @@ export {
 } from "./tokens.js";
 export { UPDATE_TRIAL_MS, type Updater } from "./update.js";
 export { SDK_NAME, SDK_VERSION } from "./version.js";
+export type {
+  Detection,
+  VoiceActivity,
+  WakeWord,
+  Waking,
+} from "./wake.js";
 export * as wire from "./wire.js";

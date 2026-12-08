@@ -16,7 +16,7 @@ import {
   type PairingOptions,
 } from "../src/index.js";
 import { FileTokenStore } from "../src/node/tokens.js";
-import { SpokenCode } from "../src/voice/index.js";
+import { BundledVoice } from "../src/voice/index.js";
 import { FakeCore, until } from "./support/core.js";
 import { RecordingSpeaker } from "./support/voice.js";
 
@@ -90,7 +90,7 @@ describe("with no enrollment code", () => {
   it("says its code with the bundled voice, and falls silent the moment it is paired", async () => {
     core = await FakeCore.start({ pendingPolls: Number.POSITIVE_INFINITY });
     const speaker = new RecordingSpeaker();
-    const voice = new SpokenCode(speaker, new Messages("en"));
+    const voice = new BundledVoice(speaker, new Messages("en"));
     const s = seen();
     const pairs = pairing({ seen: s, outputs: { voice } });
     const running = pairs.run();
@@ -108,7 +108,7 @@ describe("with no enrollment code", () => {
   it("stops saying its code when pairing is cancelled or fails", async () => {
     core = await FakeCore.start({ pendingPolls: Number.POSITIVE_INFINITY });
     const speaker = new RecordingSpeaker();
-    const voice = new SpokenCode(speaker, new Messages("en"));
+    const voice = new BundledVoice(speaker, new Messages("en"));
     const stopping = new AbortController();
     const running = pairing({ outputs: { voice }, pollMs: 5 }).run(stopping.signal);
     await until(() => speaker.samples > 0);

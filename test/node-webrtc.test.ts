@@ -45,30 +45,51 @@ function scripted() {
 }
 
 describe("in Node", () => {
-  it("feeds the microphone to WebRTC in 10 ms frames, in real time", async () => {
+  it("feeds what the gate passes, not the microphone, to WebRTC in 10 ms frames, in real time", async () => {
     const { wrtc, frames } = scripted();
-    const webrtc = nodeVoice({ wrtc, source: new SilenceSource() });
+    const microphone = new SilenceSource();
+    const webrtc = nodeVoice({ wrtc, source: microphone });
+    const listening = new AbortController();
+    let passed = 0;
+    const gate = {
+      pass: (pcm: Int16Array) => {
+        passed += 1;
+        return pcm.map(() => 7);
+      },
+      played() {},
+    };
+    const heard = webrtc.listen(gate, listening.signal);
+    await until(() => passed > 0); // the microphone is heard
     const started = performance.now();
     await webrtc.open({ capture: true, playback: false });
     await until(() => frames.length >= 20);
     const elapsed = performance.now() - started;
     await webrtc.close();
+    listening.abort();
+    await heard;
     expect(frames.every((f) => f.samples.length === 480 && f.sampleRate === 48_000)).toBe(true);
+    expect(frames.every((f) => f.samples.every((sample) => sample === 7))).toBe(true);
     expect(elapsed).toBeGreaterThan(150); // 20 frames are 200 ms of audio: paced, not sent at once
   });
 
-  it("plays the core's audio in the sink, down-mixed and resampled to its rate", async () => {
+  it("plays the core's audio in the sink, down-mixed and resampled, and hands the gate what it plays", async () => {
     const { wrtc, sinks } = scripted();
     const sink = new RecordingSink(16_000);
     const webrtc = nodeVoice({ wrtc, source: new SilenceSource(), sink });
+    const played: Int16Array[] = [];
+    const listening = new AbortController();
+    const heard = webrtc.listen({ pass: (pcm) => pcm, played: (pcm) => void played.push(pcm) }, listening.signal);
     await webrtc.open({ capture: true, playback: true });
     const bridge = webrtc as unknown as { incoming(e: { track: W3cTrack }, onAudio: () => void): () => void };
-    let heard = 0;
-    const stop = bridge.incoming({ track: { kind: "audio", stop: () => {} } }, () => heard++);
-    sinks[0]?.ondata?.({ samples: new Int16Array(960).fill(100), sampleRate: 48_000, channelCount: 2 });
+    let arrived = 0;
+    const stop = bridge.incoming({ track: { kind: "audio", stop: () => {} } }, () => arrived++);
+    sinks[0]?.ondata?.({ samples: new Int16Array(960).fill(3000), sampleRate: 48_000, channelCount: 2 });
     stop();
     await webrtc.close();
-    expect(heard).toBe(1);
+    listening.abort();
+    await heard;
+    expect(arrived).toBe(1);
+    expect(played).toEqual([new Int16Array(160).fill(3000)]); // what the sink plays (W5)
     expect(sink.samples).toBe(160);
     expect(sinks[0]?.stopped).toBe(true);
   });
@@ -78,43 +99,64 @@ describe("in Node", () => {
     expect([nodeVoice({ sink: new RecordingSink() }).playback, nodeVoice({}).playback]).toEqual([true, false]);
   });
 
-  it("opens the microphone only for a connection that captures, and releases it after", async () => {
+  it("hears the microphone while it listens, whatever the connections, and releases it after", async () => {
     let started = 0;
     let closed = 0;
+    const microphone = new SilenceSource();
     const source: AudioSource = {
-      sampleRate: 48_000,
-      read: async () => new Int16Array(960),
+      sampleRate: microphone.sampleRate,
+      read: () => microphone.read(),
       start: async () => void started++,
       close: async () => void closed++,
     };
     const voice = nodeVoice({ wrtc: scripted().wrtc, source });
-    await voice.open({ capture: false, playback: false });
-    await voice.close();
-    expect(started).toBe(0);
+    let passed = 0;
+    const listening = new AbortController();
+    const heard = voice.listen(
+      {
+        pass: (pcm) => {
+          passed += 1;
+          return pcm;
+        },
+        played() {},
+      },
+      listening.signal,
+    );
+    await until(() => passed >= 3); // with no connection at all
+    for (const capture of [true, false, true]) {
+      await voice.open({ capture, playback: false });
+      await voice.close();
+    }
     await voice.open({ capture: true, playback: false });
+    const before = passed;
+    await until(() => passed >= before + 3); // a connection ended long ago holds nothing up
     await voice.close();
+    expect([started, closed]).toEqual([1, 0]);
+    listening.abort();
+    await heard;
     expect([started, closed]).toEqual([1, 1]);
   });
 
-  it("releases the microphone when the speaker cannot open", async () => {
-    let closed = false;
-    const source: AudioSource = {
+  it("sends silence in real time while the microphone is not heard, then what the gate passes", async () => {
+    const { wrtc, frames } = scripted();
+    let fail: (error: Error) => void = () => {};
+    const dead: AudioSource = {
       sampleRate: 48_000,
-      read: async () => new Int16Array(960),
-      close: async () => {
-        closed = true;
-      },
+      read: () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
     };
-    const sink = {
-      sampleRate: 48_000,
-      write() {},
-      start: async () => {
-        throw new Error("no speaker");
-      },
-    };
-    const webrtc = nodeVoice({ wrtc: scripted().wrtc, source, sink });
-    await expect(webrtc.open({ capture: true, playback: true })).rejects.toThrow("no speaker");
-    expect(closed).toBe(true);
+    const voice = nodeVoice({ wrtc, source: dead });
+    const listening = new AbortController();
+    const heard = voice.listen({ pass: (pcm) => pcm, played() {} }, listening.signal);
+    heard.catch(() => {});
+    await voice.open({ capture: true, playback: false });
+    fail(new Error("the recorder exited")); // the microphone stops while the connection sends
+    await expect(heard).rejects.toThrow("the recorder exited");
+    await until(() => frames.length >= 5);
+    await voice.close();
+    expect(frames.every((f) => f.samples.every((sample) => sample === 0))).toBe(true);
   });
 
   it("says which package to install when the WebRTC library is missing", async () => {

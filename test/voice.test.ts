@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { LOCALES, Messages } from "../src/index.js";
-import { AHEAD_MS, announcement, decodeWav, SpokenCode, type Step, type VoiceIndex } from "../src/voice/index.js";
+import { AHEAD_MS, announcement, BundledVoice, decodeWav, type Step, type VoiceIndex } from "../src/voice/index.js";
 import { FakeClock, RecordingSpeaker } from "./support/voice.js";
 
 const COPY = new URL("../voice/", import.meta.url);
@@ -83,8 +83,8 @@ describe("the bundled voice", () => {
   it("plays every clip and pause in real time, never more than 100 ms ahead of the clock", async () => {
     const clock = new FakeClock();
     const speaker = new RecordingSpeaker(48_000, clock);
-    const voice = new SpokenCode(speaker, new Messages("fr"), { clock });
-    voice.say("042137");
+    const voice = new BundledVoice(speaker, new Messages("fr"), { clock });
+    voice.sayCode("042137");
     expect(voice.speaking).toBe(true);
     await voice.finished();
     expect(voice.speaking).toBe(false);
@@ -103,8 +103,8 @@ describe("the bundled voice", () => {
     const once = new RecordingSpeaker(16_000, clock);
     const twice = new RecordingSpeaker(16_000, clock);
     for (const speaker of [once, twice]) {
-      const voice = new SpokenCode(speaker, new Messages("en"), { clock });
-      voice.say("905318");
+      const voice = new BundledVoice(speaker, new Messages("en"), { clock });
+      voice.sayCode("905318");
       await voice.finished();
     }
     expect(twice.audio()).toEqual(once.audio());
@@ -113,10 +113,10 @@ describe("the bundled voice", () => {
   it("stops at once when asked, and a new code replaces the one being said", async () => {
     const clock = new FakeClock();
     const speaker = new RecordingSpeaker(16_000, clock);
-    const voice = new SpokenCode(speaker, new Messages("en"), { clock });
-    voice.say("111111");
+    const voice = new BundledVoice(speaker, new Messages("en"), { clock });
+    voice.sayCode("111111");
     await vi.waitUntil(() => clock.time > 1000);
-    voice.say("222222");
+    voice.sayCode("222222");
     expect(speaker.flushes).toBe(1);
     await vi.waitUntil(() => clock.time > 2000);
     voice.stop();
@@ -128,14 +128,26 @@ describe("the bundled voice", () => {
     expect(written).toBeLessThan(expected("111111", "en", 16_000));
   });
 
+  it.each(["en", "fr"])("says that Nestor cannot be reached in %s, whole, from its own clip", async (locale) => {
+    const clock = new FakeClock();
+    const speaker = new RecordingSpeaker(16_000, clock);
+    const warn = vi.fn();
+    const voice = new BundledVoice(speaker, new Messages(locale), { clock, logger: { debug() {}, info() {}, warn } });
+    voice.say("core-unreachable-speech");
+    await voice.finished();
+    expect(warn).not.toHaveBeenCalled();
+    const clip = Object.entries(INDEX.languages[locale] ?? {}).find(([text]) => text.includes("Nestor"))?.[1];
+    expect(speaker.samples).toBe(decodeWav(readFileSync(new URL(clip ?? "", COPY))).samples.length);
+  });
+
   it("logs a clip it cannot load, and says nothing", async () => {
     const warn = vi.fn();
     const missing = async () => {
       throw new Error("ENOENT");
     };
     const speaker = new RecordingSpeaker(16_000, undefined, missing);
-    const voice = new SpokenCode(speaker, new Messages("en"), { logger: { debug() {}, info() {}, warn } });
-    voice.say("042137");
+    const voice = new BundledVoice(speaker, new Messages("en"), { logger: { debug() {}, info() {}, warn } });
+    voice.sayCode("042137");
     await voice.finished();
     expect(speaker.samples).toBe(0);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("ENOENT"));

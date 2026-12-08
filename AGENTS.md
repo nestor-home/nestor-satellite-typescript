@@ -31,13 +31,17 @@ src/              the core: runs anywhere, imports no platform API and no WebRTC
 ├── tokens.ts     TokenStore (token and refused codes' hashes), MemoryTokenStore, LocalStorageTokenStore
 ├── link.ts       the link's WebSocket (the platform's), its URL and close codes
 ├── update.ts     Updater: what a device that updates its own software provides; reports and installs (U1-U3)
-├── audio.ts      the Voice / Peer port: WebRTC audio, offered once welcomed with audio allowed and
-│                 `welcome.voice`; VoiceHold, the voice that steps aside during a call
+├── audio.ts      the Voice / Peer / Gate ports: the microphone heard for the satellite's life through the
+│                 gate, WebRTC audio offered once welcomed with audio allowed and `welcome.voice`;
+│                 VoiceHold, the voice that steps aside during a call
+├── wake.ts       WakeGate: rules W1 to W6 of waking, between the microphone and the audio connection;
+│                 WakeWord and VoiceActivity ports (no engine bundled), Waking (what the body shows)
 ├── media.ts      Camera port, MediaSessions: rules M1 to M6 of watching and calling (loaded once welcomed,
 │                 only by a device with a camera or a voice)
 ├── satellite.ts  Satellite: pairing, the link (hello/welcome, reconnection), text, observations, audio, QrScanner port
 ├── voice/        @nestor-home/satellite/voice: browserVoice (getUserMedia, an <audio> element), W3cPeer over
-│                 any RTCPeerConnection, SpokenCode (the bundled voice), webAudioSpeaker, browserSpeech
+│                 any RTCPeerConnection (the gate in an AudioWorklet), BundledVoice (the device code and
+│                 "Nestor cannot be reached", from the clips), webAudioSpeaker, browserSpeech
 ├── video/        @nestor-home/satellite/video: browserCamera (getUserMedia), patternCamera (a canvas),
 │                 browsers only; stills as JPEG through a canvas
 ├── node/         @nestor-home/satellite/node: nodeVoice (@roamhq/wrtc), PCM audio (and sinkSpeaker),
@@ -66,21 +70,23 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
 3. **Be lenient in what you read, strict in what you send.** An unknown message type from a newer
    core is ignored; a malformed known one is logged and dropped; what the SDK sends is checked first.
 4. **Conformance is the contract.** `pnpm conformance` runs the server's
-   `nestor satellites conformance` on the built CLI (a speaker that writes: `--input none --output none
+   `nestor satellites conformance` on the built CLI (a speaker that writes: `--input "node test/conformance/hum.mjs" --output none
    --text --token-file {state}/token.json`) and on the browser example in headless Chromium, aloud and
    in writing only (`--no-voice`), and filming with Chromium's fake camera (`--camera`), once per
    scenario; the enrollment scenarios set `NESTOR_PAIRING_URI`, which `scripts/browser-satellite.mjs` passes to the page as `?pairing_uri=`.
    A change to the link, pairing, text, audio or media is done when it passes. The standard it checks:
    https://nestorhome.dev/docs/satellites/protocol/ (rules N1, P1-P8, I1-I3, L1-L5, T1-T4, U1-U3, A1-A4,
-   M1-M7).
+   M1-M7, W1-W6). The microphone checks need sound once the device listens: the CLI runs with a
+   humming recorder (`test/conformance/hum.mjs`), Chromium with its fake microphone.
    See [Conformance](#conformance).
 5. **The network loop never waits for the device.** `Body` methods return at once; a failing body is
    logged, never allowed to break the link. Physical safety lives in the driver.
 6. **Capabilities are honest.** `text.*` and `audio.*` follow from what the driver provides (a
-   `text.display` callback, `text.input`, a `voice` with a microphone or a speaker, an `updater` for
-   `device.update`); declaring one without it throws. Typed text and observations need their capability declared and allowed. The
-   microphone opens only for an audio connection, once welcomed with audio allowed: pairing and the
-   link never wait for it, and a voice that fails is offered again while the link is up.
+   `text.display` callback, `text.input`, a `voice` with a microphone or a speaker, a `vad` for
+   `audio.speech_activity`, an `updater` for `device.update`); declaring one without it throws. Typed
+   text and observations need their capability declared and allowed. The microphone is heard for the
+   satellite's life, on the device, and opened again with a growing delay when it fails: pairing and
+   the link never wait for it; a voice that fails is offered again while the link is up.
    `enrollment.qr` needs a `scanner` that really decodes camera frames: Node has none, so it never
    declares it. A `camera` declares `video.capture`, `onMedia` declares `media.indicator`.
 7. **Secrets:** the token file is mode 600; a refused token is forgotten. No secret in the repo.
@@ -96,13 +102,21 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
 10. **The bundled voice is shared.** `voice/` is a copy of
     `../nestor-satellite-python/src/nestor_satellite/voice/` (refresh with
     `cp -R ../nestor-satellite-python/src/nestor_satellite/voice/. voice/`). The
-    sentence is `device-code-speech`; cutting it into clips follows the Python SDK's algorithm
+    sentences are `device-code-speech` and `core-unreachable-speech` (one clip); cutting the first into clips follows the Python SDK's algorithm
     exactly. Changing that sentence means recording its clips again (`scripts/voice.py` there).
 11. **Media sessions keep M1 to M6 in the SDK** (`media.ts`): a connection only for an
     `intent.media.open` of the link and what `welcome` allowed, an end at `close`, `max_s` and when the
     link drops (camera and microphone released), `onMedia` before anything is offered, the voice hung up
     during a call, no listening port. A driver cannot bypass them. The voice is offered only when
     `welcome.voice` is true.
+12. **Waking keeps W1 to W6 in the SDK** (`wake.ts`): asleep, only silence goes out; awake from the
+    word or `wake()` until `intent.sleep`, `cancel()` or the loss of the link or the audio;
+    `intent.listen` only right after the core's voice played. Every voice sends what the gate
+    returns, never the microphone itself: nothing of the room reaches the core while asleep, and a
+    driver cannot bypass the gate. No wake word engine nor voice activity detector is bundled: none runs in both
+    browsers and Node under a permissive licence without a heavy native or WebAssembly runtime
+    (openWakeWord's word models are CC BY-NC-SA; microWakeWord needs TensorFlow Lite; sherpa-onnx
+    and Silero through onnxruntime weigh tens of MB). Drivers plug their own `WakeWord` and `VoiceActivity`.
 
 ## Conformance
 
@@ -115,7 +129,7 @@ with `FAIL`, and a few named checks. By hand:
 ```bash
 pnpm build
 uvx --from "nestor-home[voice,media]==$(cat .nestor-version)" nestor satellites conformance --deadline 20 -- \
-  node dist/node/bin.js run --core '{url}' --room salon --input none --output none --text --token-file '{state}/token.json'
+  node dist/node/bin.js run --core '{url}' --room salon --input "node test/conformance/hum.mjs" --output none --text --token-file '{state}/token.json'
 uvx --from "nestor-home[voice,media]==$(cat .nestor-version)" nestor satellites conformance --deadline 20 -- \
   node scripts/browser-satellite.mjs --core '{url}' [--no-voice] [--camera]
 ```

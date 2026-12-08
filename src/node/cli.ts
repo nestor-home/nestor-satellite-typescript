@@ -5,11 +5,14 @@
  *     nestor-satellite run --core http://nestor.local:8471 --room salon
  *     NESTOR_PAIRING_URI=nestor+http://nestor.local:8471/?code=K7QF2M9X nestor-satellite run --room salon
  *     nestor-satellite run --core http://nestor.local:8471 --room bureau --text --no-voice
+ *     nestor-satellite run --core http://nestor.local:8471 --room salon --enter-to-talk
  *
  * With an enrollment code (`--pairing-uri`, `--pairing-code`, or the same in `NESTOR_PAIRING_URI`,
  * `NESTOR_PAIRING_CODE`), the first run pairs at once; without one, it says a device code to type in
  * Nestor on its speaker (the bundled voice) and logs it. The token is then kept in `~/.config/nestor-satellite/<id>.json`. Audio goes through a recorder and a player command
  * (`arecord`/`aplay` on Linux, SoX's `rec`/`play` on macOS) exchanging raw 48 kHz s16le mono PCM.
+ * Its microphone goes to Nestor only once woken: with `--enter-to-talk`, an empty line wakes it and
+ * another cuts it off; otherwise only right after a question Nestor asks aloud.
  */
 
 import { hostname } from "node:os";
@@ -52,6 +55,7 @@ Options:
                         (default: ${DEFAULT_INPUT})
   --output <command>    player reading raw 48 kHz s16le mono PCM, or "none" to drop the audio
                         (default: ${DEFAULT_OUTPUT})
+  --enter-to-talk       an empty line wakes it (its microphone goes to Nestor), another cuts it off
   --text                talk in writing too: each line typed is sent, the answers are printed
   --no-voice            no microphone nor speaker (with --text: a terminal satellite)
   --ice <url>           a STUN/TURN server, repeatable; only needed beyond the local network
@@ -72,6 +76,7 @@ export interface Arguments {
   readonly ice: readonly string[];
   readonly text: boolean;
   readonly voice: boolean;
+  readonly enterToTalk: boolean;
   /** The enrollment code a person configured (canonical form), if any. */
   readonly enrollment: string | undefined;
   readonly locale: readonly string[];
@@ -101,6 +106,7 @@ export function parse(argv: readonly string[], env: Environment = process.env): 
       ice: { type: "string", multiple: true },
       text: { type: "boolean" },
       voice: { type: "boolean" },
+      "enter-to-talk": { type: "boolean" },
       "pairing-uri": { type: "string" },
       "pairing-code": { type: "string" },
       locale: { type: "string" },
@@ -125,6 +131,9 @@ export function parse(argv: readonly string[], env: Environment = process.env): 
   if (values.room === undefined) throw new UsageError("--room is required");
   if (core === undefined) throw new UsageError("--core is required, unless a pairing URI gives the core's address");
   const id = values.id ?? defaultId();
+  const voice = values.voice ?? true;
+  const enterToTalk = values["enter-to-talk"] ?? false;
+  if (enterToTalk && !voice) throw new UsageError("--enter-to-talk wakes the microphone: it needs the voice");
   return {
     core,
     room: values.room,
@@ -136,7 +145,8 @@ export function parse(argv: readonly string[], env: Environment = process.env): 
     output: values.output ?? DEFAULT_OUTPUT,
     ice: values.ice ?? [],
     text: values.text ?? false,
-    voice: values.voice ?? true,
+    voice,
+    enterToTalk,
     enrollment: provisioning?.enrollment,
     locale: values.locale === undefined ? languagesFromEnv(env) : [values.locale],
     verbose: values.verbose ?? false,
@@ -148,7 +158,7 @@ export class UsageError extends Error {}
 /** The satellite; with `--text`, `show` prints the assistant's words. */
 export function build(args: Arguments, logger: Logger, show: (text: string) => void = console.log): Satellite {
   const manifest = new Manifest({ id: args.id, model: args.model, room: args.room, brand: args.brand });
-  return new Satellite({
+  const satellite: Satellite = new Satellite({
     core: args.core,
     manifest,
     tokens: new FileTokenStore(args.tokenFile),
@@ -160,7 +170,9 @@ export function build(args: Arguments, logger: Logger, show: (text: string) => v
     pairing: { enrollment: args.enrollment },
     locale: args.locale,
     logger,
+    body: { waking: (state) => logger.warn(satellite.messages.format("waking", { state })) },
   });
+  return satellite;
 }
 
 /** The microphone and speaker: commands that record and play raw PCM, or silence. */
@@ -170,13 +182,19 @@ function voice(args: Arguments, logger: Logger): Voice {
   return nodeVoice({ source, sink, iceServers: args.ice, logger });
 }
 
-/** Each line typed in the terminal, sent as typed text; stops with `signal`. */
-function typing(satellite: Satellite, logger: Logger, signal: AbortSignal): void {
+/**
+ * The lines typed in the terminal, until `signal` aborts: with `typing`, each is sent as typed text;
+ * with `talking`, an empty line (any line without `typing`) wakes the satellite, or cuts it off when awake.
+ */
+function terminal(satellite: Satellite, logger: Logger, signal: AbortSignal, typing: boolean, talking: boolean): void {
   const lines = createInterface({ input: process.stdin, terminal: false });
   signal.addEventListener("abort", () => lines.close(), { once: true });
   lines.on("line", (line) => {
     const text = line.trim();
-    if (text === "") return;
+    if (!typing || text === "") {
+      if (talking && !satellite.cancel()) satellite.wake(); // refused: the satellite says why
+      return;
+    }
     try {
       if (!satellite.sendText(text)) logger.warn(satellite.messages.format("text-not-sent"));
     } catch (error) {
@@ -219,7 +237,8 @@ export async function main(argv: readonly string[]): Promise<number> {
   const stop = () => stopping.abort();
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  if (args.text) typing(satellite, logger, stopping.signal);
+  if (args.text || args.enterToTalk) terminal(satellite, logger, stopping.signal, args.text, args.enterToTalk);
+  if (args.voice && args.input !== "none" && !args.enterToTalk) logger.warn(satellite.messages.format("no-trigger"));
   try {
     await satellite.run(stopping.signal);
     return 0;

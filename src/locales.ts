@@ -10,6 +10,8 @@ device-code-display = Type this code in Nestor to add this device.
 # The bundled voice has a clip for each piece of text around the digits (nestor-satellite-python's
 # scripts/voice.py records them): record them again after changing this sentence.
 device-code-speech = Pairing code: { $digits }. I repeat: { $digits }.
+# Said aloud by a device woken while Nestor cannot be reached, from one recorded clip (same recording).
+core-unreachable-speech = I can't reach Nestor right now.
 headless-hint = This device has no screen and no voice, so the easiest way to pair it is an enrollment code. Add a satellite in Nestor, then set NESTOR_PAIRING_URI.
 enrollment-sent = Sending the enrollment code { $code } to Nestor.
 enrollment-refused = { $reason ->
@@ -43,6 +45,22 @@ update-check-failed = Could not check for a newer version of this device's softw
 update-installing = Installing version { $version } of this device's software, then starting again.
 update-failed = Version { $version } of this device's software did not install ({ $error }).
 update-not-found = Asked to install version { $version }, which this device did not find at its software's source: ignored.
+microphone-failed = The microphone failed ({ $error }). Trying again in { $seconds } s.
+no-trigger = Nothing wakes this device: its microphone goes to Nestor only right after a question Nestor asks aloud. Run it with --enter-to-talk to wake it with Enter.
+core-unreachable = Woken, but Nestor cannot be reached: back to sleep.
+wake-not-allowed = Woken, but Nestor does not take this device's microphone: back to sleep.
+wake-in-call = Not woken: a call has the microphone.
+wake-no-microphone = Not woken: the microphone is not open.
+wake-no-audio = Not woken: the audio connection to Nestor is not up yet.
+detector-failed = { $detector ->
+    [word] The wake word
+   *[vad] The voice activity detection
+} failed on a frame, heard as nothing ({ $error }).
+voice-failed = The bundled voice could not speak ({ $error }).
+waking = { $state ->
+    [awake] Listening.
+   *[asleep] Asleep.
+}
 `;
 
 export const fr = `
@@ -51,6 +69,7 @@ device-code-display = Saisissez ce code dans Nestor pour ajouter cet appareil.
 # La voix fournie a un extrait pour chaque texte autour des chiffres (scripts/voice.py de
 # nestor-satellite-python les enregistre) : les réenregistrer après avoir changé cette phrase.
 device-code-speech = Code d'appairage : { $digits }. Je répète : { $digits }.
+core-unreachable-speech = Je n'arrive pas à joindre Nestor pour le moment.
 headless-hint = Cet appareil n'a ni écran ni voix : le plus simple est de l'appairer avec un code d'enrôlement. Ajoutez un satellite dans Nestor, puis renseignez NESTOR_PAIRING_URI.
 enrollment-sent = Envoi du code d'enrôlement { $code } à Nestor.
 enrollment-refused = { $reason ->
@@ -84,6 +103,22 @@ update-check-failed = Impossible de chercher une nouvelle version du logiciel de
 update-installing = Installation de la version { $version } du logiciel de cet appareil, puis redémarrage.
 update-failed = La version { $version } du logiciel de cet appareil ne s'est pas installée ({ $error }).
 update-not-found = Demande d'installer la version { $version }, que cet appareil n'a pas trouvée à la source de son logiciel : ignorée.
+microphone-failed = Le micro a échoué ({ $error }). Nouvel essai dans { $seconds } s.
+no-trigger = Rien ne réveille cet appareil : son micro ne part vers Nestor que juste après une question posée à voix haute par Nestor. Lancez-le avec --enter-to-talk pour le réveiller avec Entrée.
+core-unreachable = Réveillé, mais Nestor est injoignable : retour au sommeil.
+wake-not-allowed = Réveillé, mais Nestor ne prend pas le micro de cet appareil : retour au sommeil.
+wake-in-call = Pas réveillé : un appel a le micro.
+wake-no-microphone = Pas réveillé : le micro n'est pas ouvert.
+wake-no-audio = Pas réveillé : la connexion audio avec Nestor n'est pas encore établie.
+detector-failed = { $detector ->
+    [word] Le mot de réveil
+   *[vad] La détection de la voix
+} a échoué sur une trame, comptée comme rien ({ $error }).
+voice-failed = La voix fournie n'a pas pu parler ({ $error }).
+waking = { $state ->
+    [awake] J'écoute.
+   *[asleep] Endormi.
+}
 `;
 
 /** The messages every catalogue has. */
@@ -91,6 +126,7 @@ export type MessageId =
   | "device-code-log"
   | "device-code-display"
   | "device-code-speech"
+  | "core-unreachable-speech"
   | "headless-hint"
   | "enrollment-sent"
   | "enrollment-refused"
@@ -118,4 +154,14 @@ export type MessageId =
   | "update-check-failed"
   | "update-installing"
   | "update-failed"
-  | "update-not-found";
+  | "update-not-found"
+  | "microphone-failed"
+  | "no-trigger"
+  | "core-unreachable"
+  | "wake-not-allowed"
+  | "wake-in-call"
+  | "wake-no-microphone"
+  | "wake-no-audio"
+  | "detector-failed"
+  | "voice-failed"
+  | "waking";
