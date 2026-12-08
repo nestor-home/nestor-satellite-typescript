@@ -755,16 +755,11 @@ export class Satellite {
     }
   }
 
+  /** The audio connection's offer (A2): the core's answer; `Refused` when it turns the token down. */
   private async offerAudio(offer: SessionDescription, token: string, signal: AbortSignal): Promise<SessionDescription> {
-    const response = await this.http(`${this.core}/satellites/${encodeURIComponent(this.manifest.device.id)}/audio`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ sdp: offer.sdp, type: offer.type }),
-      signal,
-    });
+    const response = await this.postOffer("audio", { sdp: offer.sdp, type: offer.type }, token, signal);
     if (response.status === 401) throw new Refused("token refused");
-    if (!response.ok) throw new HttpError(response.status, `audio offer: HTTP ${response.status}`);
-    return parseAnswer(await response.json());
+    return this.answer(response, "audio");
   }
 
   /** Connect for a session the core asked for (M1): its answer, or an error when it no longer waits for it. */
@@ -774,14 +769,23 @@ export class Satellite {
     token: string,
     signal: AbortSignal,
   ): Promise<SessionDescription> {
-    const response = await this.http(`${this.core}/satellites/${encodeURIComponent(this.manifest.device.id)}/media`, {
+    const response = await this.postOffer("media", { session, sdp: offer.sdp, type: offer.type }, token, signal);
+    return this.answer(response, "media");
+  }
+
+  /** `POST /satellites/{device_id}/{kind}` with an offer, as the paired device. */
+  private postOffer(kind: "audio" | "media", body: object, token: string, signal: AbortSignal): Promise<Response> {
+    return this.http(`${this.core}/satellites/${encodeURIComponent(this.manifest.device.id)}/${kind}`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ session, sdp: offer.sdp, type: offer.type }),
+      body: JSON.stringify(body),
       signal,
     });
-    if (!response.ok) throw new HttpError(response.status, `media offer: HTTP ${response.status}`);
-    return parseAnswer(await response.json(), "media answer");
+  }
+
+  private async answer(response: Response, kind: "audio" | "media"): Promise<SessionDescription> {
+    if (!response.ok) throw new HttpError(response.status, `${kind} offer: HTTP ${response.status}`);
+    return parseAnswer(await response.json(), `${kind} answer`);
   }
 
   private call(action: () => void): void {
