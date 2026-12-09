@@ -796,9 +796,8 @@ export class Satellite {
     let error: string | null = null;
     let retry = false;
     const applied = (how: WakeEngine) => ({ setting, engine: how, error, retry });
-    if (engine === undefined) return applied("none");
     if (model !== undefined && token !== null) {
-      if (engine.formats?.includes(model.format)) {
+      if (engine?.formats?.includes(model.format)) {
         try {
           return applied(await engine.listen({ ...request, model: await this.wakeModel(model, token) }));
         } catch (failure) {
@@ -809,6 +808,7 @@ export class Satellite {
         error = `this device cannot load ${model.format} models`;
       }
     }
+    if (engine === undefined) return applied("none");
     try {
       return applied(await engine.listen(request));
     } catch (failure) {

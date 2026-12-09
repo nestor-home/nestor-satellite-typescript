@@ -1177,6 +1177,15 @@ describe("the household's wake word (W7)", () => {
     expect(await said(link)).toEqual({ word: "Nestor", engine: "none" });
   });
 
+  it("says which model it cannot load even with no engine at all", async () => {
+    const { link } = await welcomed({}, setting({ model: described() }));
+    expect(await said(link)).toEqual({
+      word: "Nestor",
+      engine: "none",
+      error: "this device cannot load livekit-v2 models",
+    });
+  });
+
   it("is never given to a device without a microphone", async () => {
     const core = await FakeCore.start<AudioSession>();
     await start([], { voice: new FakeVoice({ capture: false }) }, core);
