@@ -16,8 +16,12 @@ it.skipIf(noChromium)("a headless Chromium tab that films and can be called is c
   expect(output).toContain("PASS  sends its camera's video in the session (M1)");
   expect(output).toContain("PASS  sends its microphone in a call (M1)");
   expect(output).toContain("PASS  ends the session when told (M2)");
-  expect(output).toContain("PASS  ends the session by itself after 3 s (M2)");
+  expect(output).toContain("PASS  ends the session by itself after 8 s (M2)");
   expect(output).toContain("PASS  sends a still picture when asked");
+  expect(output).toContain(
+    "PASS  gathers its WebRTC candidates with the servers the core gave it last, with its own credentials (R1)",
+  );
+  expect(output).toContain("PASS  makes its voice again with the servers of intent.ice while it rests (R1)");
   expect(output, output).toMatch(/^conformant: \d+ checks passed$/m);
   expect(code, output).toBe(0);
 });
