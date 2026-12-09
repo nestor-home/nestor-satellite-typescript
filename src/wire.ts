@@ -306,7 +306,10 @@ export interface IceServer {
   readonly credential?: string;
 }
 
-/** The ICE servers to use from now on (R1): every new connection takes them, an established one keeps its own. */
+/**
+ * The ICE servers to use from now on (R1): every new connection takes them, and the voice's is made again with them
+ * once nothing occupies the device; a media session keeps its own.
+ */
 export interface IceIntent {
   readonly type: "intent.ice";
   readonly servers: readonly IceServer[];

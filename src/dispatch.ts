@@ -48,6 +48,9 @@ export class Dispatcher {
   welcome: Welcome | null = null;
   /** The ICE servers the core gave last on this link (`welcome.ice`, then each `intent.ice`): every new connection's (R1). */
   ice: readonly IceServer[] = [];
+  /** Settles when an `intent.ice` replaces `ice`; read it again after. */
+  iceChanged: Promise<void>;
+  private iceChange: () => void = () => {};
   private readonly logger: Logger;
 
   constructor(
@@ -56,6 +59,7 @@ export class Dispatcher {
     private readonly handlers: Handlers = {},
   ) {
     this.logger = handlers.logger ?? quietLogger;
+    this.iceChanged = this.nextIce();
   }
 
   handle(raw: string): Outcome {
@@ -111,6 +115,8 @@ export class Dispatcher {
         break;
       case "intent.ice":
         this.ice = message.servers;
+        this.iceChange();
+        this.iceChanged = this.nextIce();
         break;
       case "intent.wake_word":
         this.call(() => {
@@ -121,6 +127,12 @@ export class Dispatcher {
     }
     this.reply(ack(received.id)); // received, whatever the body made of it
     return "nothing";
+  }
+
+  private nextIce(): Promise<void> {
+    return new Promise((resolve) => {
+      this.iceChange = resolve;
+    });
   }
 
   private call(action: () => void): void {

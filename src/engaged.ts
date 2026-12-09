@@ -17,6 +17,7 @@ export type Use = (typeof USES)[number];
 /** Counts each use (several calls, sessions or pictures at once) and says the set when it changes. */
 export class Engagement {
   private readonly counts = new Map<Use, number>();
+  private idlers: (() => void)[] = [];
 
   /** `changed` returns at once. */
   constructor(private readonly changed: (uses: ReadonlySet<Use>) => void) {}
@@ -24,6 +25,12 @@ export class Engagement {
   /** What occupies the device now. */
   get uses(): ReadonlySet<Use> {
     return new Set(USES.filter((use) => this.counts.has(use)));
+  }
+
+  /** Settles once nothing occupies the device: at once when nothing does. */
+  idle(): Promise<void> {
+    if (this.counts.size === 0) return Promise.resolve();
+    return new Promise((resolve) => this.idlers.push(resolve));
   }
 
   /** One more of each of `uses`. */
@@ -48,6 +55,11 @@ export class Engagement {
         changed = true;
       }
     }
-    if (changed) this.changed(this.uses);
+    if (!changed) return;
+    this.changed(this.uses);
+    if (this.counts.size > 0) return;
+    const idlers = this.idlers;
+    this.idlers = [];
+    for (const resolve of idlers) resolve();
   }
 }

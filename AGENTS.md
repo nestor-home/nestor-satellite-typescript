@@ -156,8 +156,10 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     names, texts and limits are the same in the Python and Rust SDKs: change them in all three or none.
 14. **Only the core says how to reach it (R1).** Every new peer, the voice's or a session's, is created with exactly
     the ICE servers of the last `welcome.ice` or `intent.ice` (`Voice.createPeer` and `Camera.createPeer` take them;
-    `W3cPeer` hands the TURN credentials to `RTCPeerConnection`); an established peer is not renegotiated. No driver
-    option and no CLI flag sets ICE servers. `schemas/` holds `intent.ice` and `welcome.ice` copied by hand until
+    `W3cPeer` hands the TURN credentials to `RTCPeerConnection`). After an `intent.ice` (the dispatcher's
+    `iceChanged`), the voice connection is made again with the new servers once `Engagement.idle()` (asleep, no call,
+    view, picture or tool), never during a conversation; a media session is not redone. No driver option and no CLI
+    flag sets ICE servers. `schemas/` holds `intent.ice` and `welcome.ice` copied by hand until
     the core's release that has them.
 
 ## Conformance
