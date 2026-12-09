@@ -169,6 +169,17 @@ const satellite = new Satellite({
 });
 ```
 
+A device with a speaker also offers the SDK's own `volume` tool, declared by itself (an application's tool
+cannot take that name): the assistant turns the sound up or down by 15, or sets it from 0 to 100, and hears
+"The volume is now <n>.". The level is a gain on everything the device plays (Nestor's voice, a call, the chime,
+the recorded voice): 100 by default, the sound as it is; 0 is silence. It is kept in the `TokenStore` beside the
+token, so a restarted device plays at the level it had. The application reads it and sets it too, for a hardware
+button or a slider:
+
+```ts
+volumeUp.onclick = () => satellite.setVolume((satellite.volume ?? 100) + 15); // rounded, kept between 0 and 100
+```
+
 `body.engaged` hears the whole set of what occupies the device each time it changes: awake for the
 assistant (`voice`), a `call`, a `live` view, a `snapshot` being taken, a `tool` call running. A robot
 raises its head while the set is not empty. A device with a speaker or `expression.emotion` declares

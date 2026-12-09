@@ -28,10 +28,11 @@ src/              the core: runs anywhere, imports no platform API and no WebRTC
 ├── body.ts       Body: what a driver implements to carry out intents, engaged (Use) and acknowledge
 ├── engaged.ts    Engagement: what occupies the device (voice, call, live, snapshot, tool), told as one set
 ├── tools.ts      Tool and DeviceTools: the device's own tools, each call checked, timed out and answered
+├── volume.ts     Volume: the SDK's own `volume` tool on a device with a speaker, its level kept in the TokenStore
 ├── metaschema.ts The JSON Schema 2020-12 meta-schema (BSD-3-Clause), that every tool's schema is checked against
 ├── pairing.ts    Pairing: enrollment code or device code, enroll while pending, refusals (kept hashed), 429 (fetch)
 ├── i18n.ts       Messages: every sentence for people, through Fluent; locales.ts holds en and fr
-├── tokens.ts     TokenStore (token and refused codes' hashes), MemoryTokenStore, LocalStorageTokenStore
+├── tokens.ts     TokenStore (token, refused codes' hashes, volume), MemoryTokenStore, LocalStorageTokenStore
 ├── link.ts       the link's WebSocket (the platform's), its URL and close codes
 ├── time.ts       sleep (cut short by a signal) and Backoff, the growing delay between attempts
 ├── update.ts     Updater: what a device that updates its own software provides; reports and installs (U1-U3)
@@ -93,7 +94,7 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
    logged, never allowed to break the link. Physical safety lives in the driver.
 6. **Capabilities are honest.** `text.*` and `audio.*` follow from what the driver provides (a
    `text.display` callback, `text.input`, a `voice` with a microphone or a speaker, a `vad` for
-   `audio.speech_activity`, an `updater` for `device.update`, `tools` for `device.tools` and the manifest's
+   `audio.speech_activity`, an `updater` for `device.update`, `tools` or a speaker (the SDK's `volume`) for `device.tools` and the manifest's
    `tools`, a speaker or `expression.emotion` for `device.acknowledge`); declaring one without it throws. Typed
    text and observations need their capability declared and allowed. The microphone is heard for the
    satellite's life, on the device, and opened again with a growing delay when it fails: pairing and
@@ -148,8 +149,11 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     acknowledgement (a speaker, or `expression.emotion`); `intent.acknowledge` goes to the body and, with
     `audio.playback` allowed, plays the bundled chime, never while the recorded voice speaks or a call is open; in Node it is laid
     over the core's frames as they arrive (one writer on the sink), in a browser Web Audio mixes it with
-    the core's voice. The names, texts and limits are the same in the Python and Rust SDKs: change them in
-    all three or none.
+    the core's voice. A device with a speaker offers the SDK's own `volume` tool (`volume.ts`), never an
+    application's tool of that name: `up`/`down` by 15, or `set` 0 to 100, a linear gain the voice applies on all
+    it plays (`Voice.setVolume`: the sink in Node, the `<audio>` element and the bundled voice's samples in a
+    browser), kept as `volume` in the store's JSON (left out at 100), read and set by the app (`setVolume`). The
+    names, texts and limits are the same in the Python and Rust SDKs: change them in all three or none.
 
 ## Conformance
 
