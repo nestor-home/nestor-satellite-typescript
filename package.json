@@ -1,6 +1,6 @@
 {
   "name": "@nestor-home/satellite",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "TypeScript SDK to write Nestor satellites, in browsers and in Node: pairing, the WebSocket link, text, WebRTC audio and video, and a wake word in Node as options.",
   "keywords": [
     "nestor",
