@@ -1,21 +1,24 @@
 /**
  * The device's own tools (`device.tools`): the assistant calls them in the conversations held through the device
- * (`intent.tool.call`), and the SDK answers each call with `observation.tool.result`, whatever the handler does:
+ * (`intent.tool.call`), and the SDK answers each call exactly once with `observation.tool.result`, whatever happens:
  *
- * - the arguments are checked against the tool's JSON Schema before it runs; a mismatch is an `error`;
+ * - each tool's parameters are checked against the JSON Schema meta-schema when the satellite is built;
+ * - the arguments are checked against the tool's schema before it runs; a mismatch, or a schema that cannot be
+ *   checked (a `$ref` that leads nowhere), is an `error`;
  * - a handler that throws gives its message as the `error`, cut to 500 characters; its text is cut to 8,000;
  * - a handler that has not finished within `TOOL_TIMEOUT_MS` is an `error` (the core waits a little longer), and
  *   its signal aborts, as it does when the link ends (nothing is sent then);
- * - a tool the device does not offer is an `error`.
+ * - a tool the device does not offer, or a call while the household does not allow `device.tools`, is an `error`.
  *
- * While a call runs, the device is engaged (`tool`).
+ * While a handler runs, until it really ends (even past its timeout), the device is engaged (`tool`).
  */
 
-import { Validator } from "@cfworker/json-schema";
+import { type OutputUnit, Validator } from "@cfworker/json-schema";
 import type { Engagement } from "./engaged.js";
 import type { Messages } from "./i18n.js";
 import { describe, type Logger } from "./log.js";
-import type { ToolSpec } from "./protocol.js";
+import { META_SCHEMAS } from "./metaschema.js";
+import { ProtocolError, type ToolSpec } from "./protocol.js";
 import { type SatelliteMessage, type ToolCallIntent, type ToolOutcome, toolResult } from "./wire.js";
 
 /** How long a handler has: the core gives up a second later. */
@@ -53,72 +56,114 @@ export interface DeviceToolsOptions {
   readonly logger: Logger;
 }
 
+const META = "https://json-schema.org/draft/2020-12/schema";
+let meta: Validator | null = null;
+
+/**
+ * The meta-schema, built once. This validator knows no `$dynamicRef`: the meta-schema's own (`#meta`, always the
+ * meta-schema itself when nothing extends it) become `$ref`s to it.
+ */
+function metaSchema(): Validator {
+  if (meta !== null) return meta;
+  const statically = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(statically);
+    if (typeof value !== "object" || value === null) return value;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, inner]) => (key === "$dynamicRef" ? ["$ref", META] : [key, statically(inner)])),
+    );
+  };
+  const [schema, ...vocabularies] = META_SCHEMAS.map((each) => statically(each) as Record<string, unknown>);
+  const validator = new Validator(schema ?? {}, "2020-12", false);
+  for (const vocabulary of vocabularies) validator.addSchema(vocabulary);
+  meta = validator;
+  return validator;
+}
+
+const reasons = (errors: readonly OutputUnit[]) => errors.map((unit) => `${unit.instanceLocation}: ${unit.error}`);
+
 /** The tools a satellite offers, and the calls running on them. */
 export class DeviceTools {
   private readonly byName: ReadonlyMap<string, Checked>;
-  /** Calls running now, by id: a call sent twice runs once. */
+  /** Calls answered or running now, by id: a call sent twice runs once. */
   private readonly running = new Set<string>();
 
+  /** Throws a `ProtocolError` when a tool's parameters are not a JSON Schema. */
   constructor(private readonly options: DeviceToolsOptions) {
     this.byName = new Map(
-      options.tools.map((tool) => [tool.name, { tool, validator: new Validator(tool.parameters, "2020-12") }]),
+      options.tools.map((tool) => {
+        const verdict = metaSchema().validate(tool.parameters);
+        if (!verdict.valid) {
+          // The deepest reason last: the one that says what is wrong.
+          const why = reasons(verdict.errors).at(-1);
+          throw new ProtocolError(`tool ${tool.name}: its parameters are not a JSON Schema (${why})`);
+        }
+        return [tool.name, { tool, validator: new Validator(tool.parameters, "2020-12") }];
+      }),
     );
   }
 
-  /** Carry out a call and send its result, unless `link` aborted first (the link ended). Returns at once. */
-  call(intent: ToolCallIntent, send: (message: SatelliteMessage) => boolean, link: AbortSignal): void {
-    const { callId } = intent;
+  /**
+   * Answer a call, once: carry it out when `allowed` (the household allows `device.tools`), and send its result
+   * unless `link` aborted first (the link ended). Returns at once.
+   */
+  call(
+    intent: ToolCallIntent,
+    send: (message: SatelliteMessage) => boolean,
+    link: AbortSignal,
+    allowed: boolean,
+  ): void {
+    const { callId, name } = intent;
     if (this.running.has(callId)) return;
     this.running.add(callId);
-    this.options.engagement.begin("tool");
-    void this.outcome(intent, link)
-      .then((outcome) => {
-        if (link.aborted) return; // nobody to answer
-        if ("error" in outcome) {
-          const error = outcome.error;
-          this.options.logger.warn(this.options.messages.format("tool-failed", { name: intent.name, error }));
-        }
-        send(toolResult(callId, outcome));
-      })
-      .finally(() => {
-        this.running.delete(callId);
-        this.options.engagement.end("tool");
-      });
-  }
-
-  private async outcome(intent: ToolCallIntent, link: AbortSignal): Promise<ToolOutcome> {
-    const checked = this.byName.get(intent.name);
-    if (checked === undefined) return { error: `this device has no tool ${intent.name}` };
-    const verdict = checked.validator.validate(intent.arguments);
-    if (!verdict.valid) {
-      const reasons = verdict.errors.map((unit) => `${unit.instanceLocation}: ${unit.error}`);
-      return { error: `invalid arguments: ${reasons.join("; ")}` };
+    let answered = false;
+    const answer = (outcome: ToolOutcome) => {
+      if (answered || link.aborted) return; // once; after the link ended, nobody to answer
+      answered = true;
+      if ("error" in outcome) {
+        this.options.logger.warn(this.options.messages.format("tool-failed", { name, error: outcome.error }));
+      }
+      send(toolResult(callId, outcome));
+    };
+    const checked = this.check(intent, allowed);
+    if ("error" in checked) {
+      answer(checked);
+      this.running.delete(callId);
+      return;
     }
+    this.options.engagement.begin("tool");
     const stop = new AbortController();
     const abort = () => stop.abort();
     link.addEventListener("abort", abort, { once: true });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<ToolOutcome>((resolve) => {
-      timer = setTimeout(() => {
-        resolve({ error: `did not finish within ${TOOL_TIMEOUT_MS / 1000} s` }); // before the abort says otherwise
-        stop.abort();
-      }, TOOL_TIMEOUT_MS);
-      stop.signal.addEventListener("abort", () => resolve({ error: "the link ended" }), { once: true });
-    });
-    const ran = (async (): Promise<ToolOutcome> => {
+    const timer = setTimeout(() => {
+      answer({ error: `did not finish within ${TOOL_TIMEOUT_MS / 1000} s` });
+      stop.abort();
+    }, TOOL_TIMEOUT_MS);
+    void (async () => {
       try {
         const output: unknown = await checked.tool.run(intent.arguments, stop.signal);
-        if (typeof output !== "string") return { error: `the tool gave ${typeof output}, not text` };
-        return { output };
+        answer(typeof output === "string" ? { output } : { error: `the tool gave ${typeof output}, not text` });
       } catch (error) {
-        return { error: describe(error) || "the tool failed" };
+        answer({ error: describe(error) || "the tool failed" });
       }
-    })();
-    try {
-      return await Promise.race([ran, late]);
-    } finally {
+    })().finally(() => {
+      // Only once the handler really ended, even long after its timeout: the device was busy until then.
       clearTimeout(timer);
       link.removeEventListener("abort", abort);
+      this.running.delete(callId);
+      this.options.engagement.end("tool");
+    });
+  }
+
+  /** The tool to run, its arguments checked; or why the call is refused. */
+  private check(intent: ToolCallIntent, allowed: boolean): Checked | { readonly error: string } {
+    if (!allowed) return { error: "this device's tools are not allowed" };
+    const checked = this.byName.get(intent.name);
+    if (checked === undefined) return { error: `this device has no tool ${intent.name}` };
+    try {
+      const verdict = checked.validator.validate(intent.arguments);
+      return verdict.valid ? checked : { error: `invalid arguments: ${reasons(verdict.errors).join("; ")}` };
+    } catch (error) {
+      return { error: `invalid arguments: ${describe(error)}` }; // the schema itself cannot be checked
     }
   }
 }
