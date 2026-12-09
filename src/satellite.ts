@@ -67,10 +67,12 @@ import { describe, type Logger, quietLogger } from "./log.js";
 import type { Camera, MediaIndicator, MediaSessions } from "./media.js";
 import { type EnrollOutcome, type Fetch, HttpError, Pairing, PairingError, type PairingOutputs } from "./pairing.js";
 import {
+  ACKNOWLEDGE,
   AUDIO_CAPTURE,
   AUDIO_PLAYBACK,
   capability,
   type EnrollmentMethod,
+  EXPRESSION,
   IDENTIFY,
   Manifest,
   MEDIA_INDICATOR,
@@ -261,6 +263,7 @@ const PROVIDED = [
   [VIDEO_CAPTURE, "a camera"],
   [MEDIA_INDICATOR, "an onMedia callback"],
   [TOOLS, "tools"],
+  [ACKNOWLEDGE, `a voice with a speaker (the chime) or ${EXPRESSION} (a nod)`],
 ] as const;
 
 /** What a driver gives a satellite, from which its capabilities follow. */
@@ -302,6 +305,8 @@ export function providedCapabilities(manifest: Manifest, given: Provided = {}): 
     [VIDEO_CAPTURE]: given.camera !== undefined,
     [MEDIA_INDICATOR]: given.onMedia !== undefined,
     [TOOLS]: tools.length > 0,
+    // The SDK handles it whenever it can show it: the chime on a speaker, or a body that expresses.
+    [ACKNOWLEDGE]: voice?.playback === true || manifest.has(EXPRESSION),
   };
   const added = [];
   for (const [name, needs] of PROVIDED) {

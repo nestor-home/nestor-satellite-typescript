@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ACKNOWLEDGE,
   AUDIO_CAPTURE,
   AUDIO_PLAYBACK,
   type Body,
@@ -316,8 +317,8 @@ describe("aloud", () => {
     const names = (voice: FakeVoice) =>
       new Satellite({ core: "http://c", manifest: Manifest.of(DEVICE), tokens: new MemoryTokenStore(), voice }).manifest
         .names;
-    expect([...names(new FakeVoice())]).toEqual([AUDIO_CAPTURE, AUDIO_PLAYBACK]);
-    expect([...names(new FakeVoice({ capture: false }))]).toEqual([AUDIO_PLAYBACK]);
+    expect([...names(new FakeVoice())]).toEqual([AUDIO_CAPTURE, AUDIO_PLAYBACK, ACKNOWLEDGE]);
+    expect([...names(new FakeVoice({ capture: false }))]).toEqual([AUDIO_PLAYBACK, ACKNOWLEDGE]);
     expect(
       () =>
         new Satellite({
@@ -1265,6 +1266,18 @@ describe("its tools", () => {
 });
 
 describe("an acknowledgement", () => {
+  it("is declared by a device that can show it: a speaker for the chime, or a body that expresses", () => {
+    const names = (manifest: Manifest, voice?: FakeVoice) =>
+      new Satellite({ core: "http://c", manifest, tokens: new MemoryTokenStore(), ...(voice ? { voice } : {}) })
+        .manifest.names;
+    expect(names(Manifest.of(DEVICE), new FakeVoice({ playback: false })).has(ACKNOWLEDGE)).toBe(false);
+    expect(names(Manifest.of(DEVICE)).has(ACKNOWLEDGE)).toBe(false); // in writing only: nothing to show it with
+    expect([...names(Manifest.of(DEVICE, EXPRESSION))]).toEqual([EXPRESSION, ACKNOWLEDGE]);
+    const declared = Manifest.of(DEVICE, ACKNOWLEDGE);
+    expect(() => names(declared)).toThrow(/device.acknowledge is declared: it needs/);
+    expect([...names(declared, new FakeVoice())]).toEqual([ACKNOWLEDGE, AUDIO_CAPTURE, AUDIO_PLAYBACK]);
+  });
+
   it("goes to the body and plays the chime on a speaker the core may play on", async () => {
     const speaker = new RecordingSpeaker();
     const acknowledged = vi.fn();

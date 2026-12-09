@@ -35,6 +35,11 @@ export const MEDIA_INDICATOR = "media.indicator";
  * (`intent.tool.call`, `observation.tool.result`). Declared by giving the satellite `tools`.
  */
 export const TOOLS = "device.tools";
+/**
+ * The device shows that a quick action succeeded without a word (`intent.acknowledge`): the bundled chime on a
+ * speaker, a nod from a body that expresses. Declared by the satellite itself when it has either.
+ */
+export const ACKNOWLEDGE = "device.acknowledge";
 
 export const MAX_CAPABILITIES = 32;
 /** At most this many tools in a manifest. */

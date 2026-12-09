@@ -53,6 +53,7 @@ export {
   type PairingOutputs,
 } from "./pairing.js";
 export {
+  ACKNOWLEDGE,
   AUDIO_CAPTURE,
   AUDIO_PLAYBACK,
   BEHAVIORS,
