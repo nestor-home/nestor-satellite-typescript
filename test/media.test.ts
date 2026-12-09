@@ -254,11 +254,14 @@ describe("media sessions", () => {
     expect(watching.ice).toEqual([fresh]);
     expect(talking.peer.closed).toBe(false); // an established connection is not renegotiated
     expect(core.offers).toHaveLength(1);
+    talking.drop(); // the voice connects again on the same link: through the fresh servers
+    const again = await core.audio.next();
+    expect(again.peer.ice).toEqual([fresh]);
     link.close(1001);
-    await until(() => talking.peer.closed);
+    await until(() => again.peer.closed);
     (await core.links.next()).welcome(EVERYTHING); // a core with no ICE servers: none at all, not the last link's
     expect((await core.audio.next()).peer.ice).toEqual([]);
-    expect(voice.peers).toHaveLength(2);
+    expect(voice.peers).toHaveLength(3);
   });
 
   it("hang up the voice with the assistant for a call, and offer it again after (M5)", async () => {

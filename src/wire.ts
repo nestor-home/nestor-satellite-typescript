@@ -287,7 +287,10 @@ export interface Welcome {
   readonly voice: boolean;
   /** The household's wake word, for a device allowed `audio.capture`; `null` when the core does not say. */
   readonly wake: WakeSetting | null;
-  /** The ICE servers every new WebRTC connection uses (R1); empty when the core has none. */
+  /**
+   * The ICE servers as the welcome gave them; empty when the core has none. Each `intent.ice` replaces them for every
+   * new connection (R1): the SDK keeps the last ones, these credentials expire.
+   */
   readonly ice: readonly IceServer[];
 }
 
