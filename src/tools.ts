@@ -73,11 +73,12 @@ export class DeviceTools {
     this.options.engagement.begin("tool");
     void this.outcome(intent, link)
       .then((outcome) => {
+        if (link.aborted) return; // nobody to answer
         if ("error" in outcome) {
           const error = outcome.error;
           this.options.logger.warn(this.options.messages.format("tool-failed", { name: intent.name, error }));
         }
-        if (!link.aborted) send(toolResult(callId, outcome));
+        send(toolResult(callId, outcome));
       })
       .finally(() => {
         this.running.delete(callId);

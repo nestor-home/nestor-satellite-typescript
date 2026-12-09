@@ -64,7 +64,7 @@ wake-word-failed = { $engine ->
     [keywords] Listening for "{ $word }" by keywords, not with its own model ({ $error }).
    *[none] Not listening for "{ $word }" ({ $error }).
 }
-tool-failed = The tool { $name } failed: { $error }.
+tool-failed = The tool { $name } failed ({ $error }).
 waking = { $state ->
     [awake] Listening.
    *[asleep] Asleep.
@@ -130,7 +130,7 @@ wake-word-failed = { $engine ->
     [keywords] « { $word } » est écouté par mots-clés, pas avec son propre modèle ({ $error }).
    *[none] « { $word } » n'est pas écouté ({ $error }).
 }
-tool-failed = L'outil { $name } a échoué : { $error }.
+tool-failed = L'outil { $name } a échoué ({ $error }).
 waking = { $state ->
     [awake] J'écoute.
    *[asleep] Endormi.
