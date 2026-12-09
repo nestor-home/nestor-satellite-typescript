@@ -171,7 +171,8 @@ const satellite = new Satellite({
 
 `body.engaged` hears the whole set of what occupies the device each time it changes: awake for the
 assistant (`voice`), a `call`, a `live` view, a `snapshot` being taken, a `tool` call running. A robot
-raises its head while the set is not empty. `body.acknowledge` hears that a quick action succeeded
+raises its head while the set is not empty. A device with a speaker or `expression.emotion` declares
+`device.acknowledge` by itself, and `body.acknowledge` hears that a quick action succeeded
 (a light turned on): show it briefly, no words; a device with a speaker also plays the bundled chime,
 unless the recorded voice is speaking or a call is open (it never cuts nor garbles anything).
 

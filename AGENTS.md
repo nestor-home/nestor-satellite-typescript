@@ -94,7 +94,7 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
 6. **Capabilities are honest.** `text.*` and `audio.*` follow from what the driver provides (a
    `text.display` callback, `text.input`, a `voice` with a microphone or a speaker, a `vad` for
    `audio.speech_activity`, an `updater` for `device.update`, `tools` for `device.tools` and the manifest's
-   `tools`); declaring one without it throws. Typed
+   `tools`, a speaker or `expression.emotion` for `device.acknowledge`); declaring one without it throws. Typed
    text and observations need their capability declared and allowed. The microphone is heard for the
    satellite's life, on the device, and opened again with a growing delay when it fails: pairing and
    the link never wait for it; a voice that fails is offered again while the link is up.
@@ -144,8 +144,9 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     `TOOL_TIMEOUT_MS` (9 s, before the core's 10 s; the error is sent then, but `tool` stays engaged until
     the handler really ends) or when the link ends (nothing sent then). `Body.engaged` hears the whole set
     of uses (`voice`, `call`, `live`, `snapshot`, `tool`) only when it changes; the SDK counts them, a
-    driver never declares them. `intent.acknowledge` goes to the body and, with `audio.playback` allowed,
-    plays the bundled chime, never while the recorded voice speaks or a call is open; in Node it is laid
+    driver never declares them. `device.acknowledge` is declared by the SDK when the device can show an
+    acknowledgement (a speaker, or `expression.emotion`); `intent.acknowledge` goes to the body and, with
+    `audio.playback` allowed, plays the bundled chime, never while the recorded voice speaks or a call is open; in Node it is laid
     over the core's frames as they arrive (one writer on the sink), in a browser Web Audio mixes it with
     the core's voice. The names, texts and limits are the same in the Python and Rust SDKs: change them in
     all three or none.
