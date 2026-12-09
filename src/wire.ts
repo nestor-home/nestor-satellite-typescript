@@ -614,7 +614,12 @@ function iceServers(value: unknown, where: string): IceServer[] {
     ) {
       throw new ProtocolError(`${at}.urls: 1 to ${MAX_ICE_URLS} stun:, stuns:, turn: or turns: URLs`);
     }
-    if (username === undefined && credential === undefined) return { urls };
+    if (username === undefined && credential === undefined) {
+      if (urls.some((url) => url.startsWith("turn"))) {
+        throw new ProtocolError(`${at}: a TURN server comes with a username and a credential`);
+      }
+      return { urls };
+    }
     if (!iceText(username) || !iceText(credential)) {
       throw new ProtocolError(`${at}: a username and a credential go together, 1 to ${MAX_ICE_TEXT} characters each`);
     }

@@ -213,6 +213,11 @@ describe("reading the core", () => {
     ],
     ["a username without its credential", of("intent.ice", { servers: [{ urls: [TURN], username: "u" }] })],
     ["a credential without its username", of("intent.ice", { servers: [{ urls: [TURN], credential: "c" }] })],
+    ["a TURN server without credentials", of("intent.ice", { servers: [{ urls: [TURN] }] })],
+    [
+      "a STUN and a TLS TURN address without credentials",
+      of("welcome", { device_id: "a", room: "r", capabilities: [], ice: [{ urls: ["stun:h:3478", "turns:h:5349"] }] }),
+    ],
     ["an ICE server without URLs", of("intent.ice", { servers: [{ urls: [] }] })],
     [
       "an ICE URL that is neither STUN nor TURN",
