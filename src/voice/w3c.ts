@@ -35,14 +35,10 @@ export interface W3cPeerConnection {
   close(): void;
 }
 
-/** An `RTCIceServer`: the URLs of one STUN or TURN server, and the credentials a TURN server takes. */
-export interface W3cIceServer {
-  urls: string[];
-  username?: string;
-  credential?: string;
-}
-
-export type W3cPeerConnectionConstructor = new (configuration: { iceServers: W3cIceServer[] }) => W3cPeerConnection;
+/** Takes `RTCIceServer`s: the URLs of one STUN or TURN server, and the credentials a TURN server takes. */
+export type W3cPeerConnectionConstructor = new (configuration: {
+  iceServers: { urls: string[]; username?: string; credential?: string }[];
+}) => W3cPeerConnection;
 
 /** The device's audio on one peer connection. */
 export interface AudioBridge {

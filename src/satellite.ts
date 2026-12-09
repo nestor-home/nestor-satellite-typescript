@@ -383,8 +383,6 @@ export class Satellite {
   private wakeWords: Promise<void> = Promise.resolve();
   /** What the engine listens for now, and how; `null` before the first word. */
   private listening: Listening | null = null;
-  /** The ICE servers the core gave last, for the next connection (R1). */
-  private ice: readonly IceServer[] = [];
 
   constructor(options: SatelliteOptions) {
     this.options = options;
@@ -742,9 +740,6 @@ export class Satellite {
       media,
       ...(gate === null ? {} : { wake: gate.handle.bind(gate) }),
       wakeWord: (setting) => this.applyWakeWord(setting, token),
-      ice: (servers) => {
-        this.ice = servers;
-      },
       tool: (intent) => {
         const allowed = this.allows(TOOLS);
         void Promise.resolve().then(() => this.tools.call(intent, send, link.signal, allowed)); // after the ack
@@ -766,7 +761,6 @@ export class Satellite {
       }
       if (dispatcher.handle(event.data) !== "welcomed") return;
       this.welcome = dispatcher.welcome;
-      this.ice = this.welcome?.ice ?? [];
       if (welcomed) return;
       welcomed = true;
       this.sender = send;
@@ -780,9 +774,16 @@ export class Satellite {
       const needs = voice === undefined || !this.welcome?.voice ? null : this.audioNeeds(voice);
       if (voice !== undefined && needs !== null) {
         voiceHold = new VoiceHold((stop) =>
-          this.audio(voice, token, needs, stop, () => {
-            end(LINK_CLOSE.tokenRefused, "the audio offer's token was refused");
-          }),
+          this.audio(
+            voice,
+            token,
+            needs,
+            () => dispatcher.ice,
+            stop,
+            () => {
+              end(LINK_CLOSE.tokenRefused, "the audio offer's token was refused");
+            },
+          ),
         );
         voiceHold.start();
       }
@@ -797,7 +798,7 @@ export class Satellite {
               voice,
               offer: (session, offer, stop) => this.offerMedia(session, offer, token, stop),
               send,
-              ice: () => this.ice,
+              ice: () => dispatcher.ice,
               voiceHold: hold,
               gate,
               onMedia,
@@ -931,6 +932,8 @@ export class Satellite {
     voice: Voice,
     token: string,
     needs: MediaNeeds,
+    /** The ICE servers the core gave last, read for each new connection (R1). */
+    ice: () => readonly IceServer[],
     stop: AbortSignal,
     refused: () => void,
   ): Promise<void> {
@@ -951,7 +954,7 @@ export class Satellite {
             onClosed: (reason) => finish(reason),
             onAudio: () => this.call(() => this.body.heartbeat?.()),
           },
-          this.ice,
+          ice(),
         );
         await peer.accept(await this.offerAudio(await peer.offer(), token, stop));
         this.audioConnections += 1;

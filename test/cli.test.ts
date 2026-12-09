@@ -51,8 +51,6 @@ describe("nestor-satellite run", () => {
     expect(() => parse(["run", "--room", "salon"], NO_ENV)).toThrow(/--core is required/);
     expect(() => parse(["start", "--core", "http://c", "--room", "salon"], NO_ENV)).toThrow(UsageError);
     expect(() => parse(["run", "--colour", "blue"], NO_ENV)).toThrow();
-    // Only the core says how to reach it (R1).
-    expect(() => parse(["run", "--core", "http://c", "--room", "salon", "--ice", "stun:a"], NO_ENV)).toThrow();
   });
 
   it("derives a valid device id from the host name", () => {

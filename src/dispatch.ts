@@ -2,9 +2,8 @@
  * What the satellite does with each message from the core: hand intents to the body (the
  * assistant's words to the text display, an update to the updater, media sessions and pictures to
  * the sessions, listening and sleeping to the microphone's gate, the household's wake word to the satellite,
- * tool calls to the device's tools, an acknowledgement to the body and the chime, ICE servers to the satellite) and
- * acknowledge them,
- * take note of the welcome. The link reports itself up to the body once it is welcomed.
+ * tool calls to the device's tools, an acknowledgement to the body and the chime) and acknowledge them, take note
+ * of the welcome and of the ICE servers the core gives last (R1). The link reports itself up to the body once it is welcomed.
  */
 
 import { type Body, callBody } from "./body.js";
@@ -43,12 +42,12 @@ export interface Handlers {
   readonly tool?: (intent: ToolCallIntent) => void;
   /** `intent.acknowledge`, besides the body's: the bundled chime. */
   readonly acknowledge?: () => void;
-  /** `intent.ice`: the ICE servers every new connection uses from now on (R1). */
-  readonly ice?: (servers: readonly IceServer[]) => void;
 }
 
 export class Dispatcher {
   welcome: Welcome | null = null;
+  /** The ICE servers the core gave last on this link (`welcome.ice`, then each `intent.ice`): every new connection's (R1). */
+  ice: readonly IceServer[] = [];
   private readonly logger: Logger;
 
   constructor(
@@ -72,6 +71,7 @@ export class Dispatcher {
     if (message === null) return "nothing"; // a newer message type: nothing to acknowledge
     if (message.type === "welcome") {
       this.welcome = message;
+      this.ice = message.ice;
       return "welcomed";
     }
     switch (message.type) {
@@ -110,7 +110,7 @@ export class Dispatcher {
         this.call(() => this.handlers.acknowledge?.());
         break;
       case "intent.ice":
-        this.call(() => this.handlers.ice?.(message.servers));
+        this.ice = message.servers;
         break;
       case "intent.wake_word":
         this.call(() => {

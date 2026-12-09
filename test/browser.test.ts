@@ -7,7 +7,7 @@ import {
   type AudioElementLike,
   browserSpeech,
   browserVoice,
-  type W3cIceServer,
+  type W3cPeerConnectionConstructor,
   type W3cTrack,
   type W3cTrackEvent,
   webAudioSpeaker,
@@ -36,7 +36,7 @@ class Connection {
   remote: { sdp: string; type: string } | null = null;
   closed = false;
 
-  constructor(readonly configuration: { iceServers: W3cIceServer[] }) {
+  constructor(readonly configuration: ConstructorParameters<W3cPeerConnectionConstructor>[0]) {
     Connection.last = this;
   }
   addTrack(track: W3cTrack) {

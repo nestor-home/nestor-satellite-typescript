@@ -600,22 +600,25 @@ function iceServers(value: unknown, where: string): IceServer[] {
     const server = record(item, at);
     exactKeys(server, ["urls", "username", "credential"], ["urls"], at);
     const { urls, username, credential } = server;
-    const fits = (text: unknown): text is string =>
-      typeof text === "string" && text.length > 0 && text.length <= MAX_ICE_TEXT;
     if (
       !isStrings(urls) ||
       urls.length === 0 ||
       urls.length > MAX_ICE_URLS ||
-      !urls.every((url) => fits(url) && ICE_URL.test(url))
+      !urls.every((url) => iceText(url) && ICE_URL.test(url))
     ) {
       throw new ProtocolError(`${at}.urls: 1 to ${MAX_ICE_URLS} stun:, stuns:, turn: or turns: URLs`);
     }
     if (username === undefined && credential === undefined) return { urls };
-    if (!fits(username) || !fits(credential)) {
+    if (!iceText(username) || !iceText(credential)) {
       throw new ProtocolError(`${at}: a username and a credential go together, 1 to ${MAX_ICE_TEXT} characters each`);
     }
     return { urls, username, credential };
   });
+}
+
+/** An ICE server's URL, username or credential: 1 to `MAX_ICE_TEXT` characters. */
+function iceText(text: unknown): text is string {
+  return typeof text === "string" && text.length > 0 && characters(text) <= MAX_ICE_TEXT;
 }
 
 function session(value: unknown, where: string): string {
