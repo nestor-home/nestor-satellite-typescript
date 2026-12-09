@@ -94,6 +94,43 @@
             "sensitivity"
           ],
           "additionalProperties": false
+        },
+        "ice": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "urls": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^(stun|stuns|turn|turns):"
+                },
+                "minItems": 1,
+                "maxItems": 8
+              },
+              "username": {
+                "type": "string"
+              },
+              "credential": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "urls"
+            ],
+            "dependentRequired": {
+              "username": [
+                "credential"
+              ],
+              "credential": [
+                "username"
+              ]
+            },
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 4
         }
       },
       "required": [

@@ -2,7 +2,8 @@
  * What the satellite does with each message from the core: hand intents to the body (the
  * assistant's words to the text display, an update to the updater, media sessions and pictures to
  * the sessions, listening and sleeping to the microphone's gate, the household's wake word to the satellite,
- * tool calls to the device's tools, an acknowledgement to the body and the chime) and acknowledge them,
+ * tool calls to the device's tools, an acknowledgement to the body and the chime, ICE servers to the satellite) and
+ * acknowledge them,
  * take note of the welcome. The link reports itself up to the body once it is welcomed.
  */
 
@@ -11,6 +12,7 @@ import { describe, type Logger, quietLogger } from "./log.js";
 import {
   type AckMessage,
   ack,
+  type IceServer,
   type MediaIntent,
   parse,
   type ToolCallIntent,
@@ -41,6 +43,8 @@ export interface Handlers {
   readonly tool?: (intent: ToolCallIntent) => void;
   /** `intent.acknowledge`, besides the body's: the bundled chime. */
   readonly acknowledge?: () => void;
+  /** `intent.ice`: the ICE servers every new connection uses from now on (R1). */
+  readonly ice?: (servers: readonly IceServer[]) => void;
 }
 
 export class Dispatcher {
@@ -104,6 +108,9 @@ export class Dispatcher {
       case "intent.acknowledge":
         this.call(() => this.body.acknowledge?.());
         this.call(() => this.handlers.acknowledge?.());
+        break;
+      case "intent.ice":
+        this.call(() => this.handlers.ice?.(message.servers));
         break;
       case "intent.wake_word":
         this.call(() => {

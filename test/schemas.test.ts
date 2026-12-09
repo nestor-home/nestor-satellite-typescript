@@ -73,6 +73,13 @@ it("knows every value the core may send", () => {
   const model = field("intent.wake_word.json", "model") as { properties?: { format: unknown } };
   expect(model.properties?.format).toMatchObject({ pattern: wire.WAKE_MODEL_FORMAT.source });
   expect(field("intent.wake_word.json", "variants")).toMatchObject({ maxItems: wire.MAX_WAKE_VARIANTS });
+  const ice = field("intent.ice.json", "servers") as { maxItems: number; items: { properties: { urls: Json } } };
+  expect(ice.maxItems).toBe(wire.MAX_ICE_SERVERS);
+  expect(ice.items.properties.urls).toMatchObject({
+    maxItems: wire.MAX_ICE_URLS,
+    items: { pattern: wire.ICE_URL.source },
+  });
+  expect(field("welcome.json", "ice")).toEqual(ice);
 });
 
 it("knows every message type of the protocol", () => {
@@ -84,6 +91,7 @@ it("knows every message type of the protocol", () => {
     "intent.beat.json",
     "intent.behavior.json",
     "intent.expression.json",
+    "intent.ice.json",
     "intent.identify.json",
     "intent.listen.json",
     "intent.media.close.json",
@@ -210,6 +218,21 @@ describe("what the schema allows the core to send, the SDK reads", () => {
         wake: { word: "Nestor", variants: [], sensitivity: 0.5 },
       },
     },
+    {
+      type: "welcome",
+      id: "m-21",
+      at,
+      payload: {
+        device_id: "a",
+        room: "r",
+        capabilities: [],
+        ice: [
+          { urls: ["stun:turn.example.org:3478"] },
+          { urls: ["turn:turn.example.org:3478?transport=udp"], username: "1760000000:a", credential: "c2Vj" },
+        ],
+      },
+    },
+    { type: "intent.ice", id: "m-22", at, payload: { servers: [] } },
     {
       type: "intent.wake_word",
       id: "m-18",

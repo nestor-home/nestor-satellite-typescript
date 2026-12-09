@@ -11,6 +11,8 @@ const of = (type: string, payload: unknown, extra: Record<string, unknown> = {})
 });
 
 const MODEL = { sha256: "a".repeat(64), size: 1, format: "livekit-v2" };
+const TURN = "turn:turn.example.org:3478?transport=udp";
+
 /** A valid `intent.wake_word` payload, with `changed` instead. */
 const wakeSetting = (changed: Record<string, unknown>) => ({
   word: "N",
@@ -82,6 +84,7 @@ describe("reading the core", () => {
         capabilities: new Set(["audio.capture"]),
         voice: true,
         wake: null,
+        ice: [],
       },
     });
     expect(
@@ -119,6 +122,19 @@ describe("reading the core", () => {
     const model = { sha256: "a".repeat(64), size: 210_000, format: "my-own.v3" };
     const setting = { word: "Richie", variants: ["Ritchie", "Richi"], sensitivity: 0.8, model };
     expect(wire.parse(of("intent.wake_word", setting)).message).toEqual({ type: "intent.wake_word", ...setting });
+    const stun = { urls: ["stun:turn.example.org:3478"] };
+    const turn = {
+      urls: [TURN, "turns:turn.example.org:5349?transport=tcp"],
+      username: "1760000000:salon",
+      credential: "c2Vj",
+    };
+    expect(
+      wire.parse(of("welcome", { device_id: "a", room: "r", capabilities: [], ice: [stun, turn] })).message,
+    ).toMatchObject({
+      ice: [stun, turn],
+    });
+    expect(wire.parse(of("intent.ice", { servers: [turn] })).message).toEqual({ type: "intent.ice", servers: [turn] });
+    expect(wire.parse(of("intent.ice", { servers: [] })).message).toEqual({ type: "intent.ice", servers: [] });
   });
 
   it("takes the assistant's words as the last of their turn when the core does not say", () => {
@@ -191,6 +207,20 @@ describe("reading the core", () => {
       "a welcome whose wake word is not an object",
       of("welcome", { device_id: "a", room: "r", capabilities: [], wake: "N" }),
     ],
+    [
+      "ICE servers that are null rather than absent",
+      of("welcome", { device_id: "a", room: "r", capabilities: [], ice: null }),
+    ],
+    ["a username without its credential", of("intent.ice", { servers: [{ urls: [TURN], username: "u" }] })],
+    ["a credential without its username", of("intent.ice", { servers: [{ urls: [TURN], credential: "c" }] })],
+    ["an ICE server without URLs", of("intent.ice", { servers: [{ urls: [] }] })],
+    [
+      "an ICE URL that is neither STUN nor TURN",
+      of("intent.ice", { servers: [{ urls: ["https://turn.example.org"] }] }),
+    ],
+    ["nine URLs on one server", of("intent.ice", { servers: [{ urls: Array(9).fill(TURN) }] })],
+    ["five ICE servers", of("intent.ice", { servers: Array(5).fill({ urls: [TURN] }) })],
+    ["ICE servers outside their list", of("intent.ice", { urls: [TURN] })],
   ])("refuses a known message with %s", (_case, data) => {
     expect(() => wire.parse(data)).toThrow(ProtocolError);
   });
