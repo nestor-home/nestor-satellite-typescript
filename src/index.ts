@@ -20,6 +20,7 @@ export type {
   SessionDescription,
   Voice,
 } from "./audio.js";
+export { atVolume } from "./audio.js";
 export type { Body } from "./body.js";
 export {
   DEVICE_CODE,
@@ -108,6 +109,7 @@ export {
   type TextSetup,
 } from "./satellite.js";
 export {
+  DEFAULT_VOLUME,
   type DeviceState,
   hashEnrollmentCode,
   LocalStorageTokenStore,
@@ -120,6 +122,7 @@ export {
 export { TOOL_TIMEOUT_MS, type Tool } from "./tools.js";
 export { UPDATE_TRIAL_MS, type Updater } from "./update.js";
 export { SDK_NAME, SDK_VERSION } from "./version.js";
+export { VOLUME_STEP, VOLUME_TOOL } from "./volume.js";
 export {
   type Detection,
   type VoiceActivity,

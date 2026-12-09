@@ -38,7 +38,8 @@
  * `tools` declare `device.tools`: the assistant can call them in the conversations held through the device, and the
  * satellite answers each call (`./tools.ts`). Whatever occupies the device (awake, a call, a live view, a still
  * picture, a tool call) is told to the body as one set (`Body.engaged`); `intent.acknowledge` goes to the body and,
- * with a speaker, plays the bundled chime.
+ * with a speaker, plays the bundled chime. A device with a speaker also offers the SDK's own `volume` tool
+ * (`./volume.ts`): the level the assistant or the application (`setVolume`) sets is kept in the `TokenStore`.
  *
  * An `updater` declares `device.update`: once welcomed with it allowed, the satellite says where its
  * software stands and installs the newer version it found when a person asks (`./update.ts`).
@@ -91,6 +92,7 @@ import { Backoff, sleep } from "./time.js";
 import type { TokenStore } from "./tokens.js";
 import { DeviceTools, type Tool } from "./tools.js";
 import { SoftwareUpdates, UPDATE_CHECK_MS, type Updater } from "./update.js";
+import { VOLUME_TOOL, Volume } from "./volume.js";
 import { type VoiceActivity, WakeGate, type WakeModelFile, type WakeWord } from "./wake.js";
 import {
   DEFAULT_WAKE_SENSITIVITY,
@@ -237,7 +239,8 @@ export interface SatelliteOptions {
   readonly updater?: Updater;
   /**
    * What the device can do for the assistant beyond talking (move, show, measure): offered to the model in the
-   * conversations held through the device. Declares `device.tools`, at most 20.
+   * conversations held through the device. Declares `device.tools`, at most 20 with the SDK's own `volume`,
+   * offered by a device with a speaker: an application's tool cannot take that name.
    */
   readonly tools?: readonly Tool[];
   /** The language of what the device says to people (`fr`, `en-GB`…); by default the platform's. */
@@ -262,7 +265,7 @@ const PROVIDED = [
   [UPDATE, "an updater"],
   [VIDEO_CAPTURE, "a camera"],
   [MEDIA_INDICATOR, "an onMedia callback"],
-  [TOOLS, "tools"],
+  [TOOLS, "tools, or a voice with a speaker (the volume)"],
   [ACKNOWLEDGE, `a voice with a speaker (the chime) or ${EXPRESSION} (a nod)`],
 ] as const;
 
@@ -274,10 +277,15 @@ export type Provided = Pick<
 
 /**
  * The manifest with the `text.*`, `audio.*`, `device.update`, `video.capture`, `media.indicator` and
- * `device.tools` capabilities the driver provides, and its tools; one it does not is refused.
+ * `device.tools` capabilities the driver provides, and its tools (the SDK's `volume` with a speaker); one it does
+ * not is refused.
  */
 export function providedCapabilities(manifest: Manifest, given: Provided = {}): Manifest {
-  const { text = {}, voice, tools = [] } = given;
+  const { text = {}, voice, tools: own = [] } = given;
+  if (own.some((tool) => tool.name === VOLUME_TOOL.name)) {
+    throw new ProtocolError(`the tool ${VOLUME_TOOL.name} is the SDK's own: name yours otherwise`);
+  }
+  const tools = [...own, ...(voice?.playback === true ? [VOLUME_TOOL] : [])];
   for (const declared of manifest.tools) {
     const handled = tools.find((tool) => tool.name === declared.name);
     if (handled === undefined) throw new ProtocolError(`the tool ${declared.name} is declared: it needs a handler`);
@@ -361,6 +369,8 @@ export class Satellite {
   private readonly engagement: Engagement;
   /** The device's tools; it answers calls even when it offers none. */
   private readonly tools: DeviceTools;
+  /** The level the device plays at, on a voice with a speaker. */
+  private readonly sound: Volume | null;
   /** Sends on the welcomed link; `null` while there is none. */
   private sender: ((message: SatelliteMessage) => boolean) | null = null;
   private running = false;
@@ -384,8 +394,19 @@ export class Satellite {
     this.recorded = options.voice?.playback ? options.voice.recorded?.(this.messages, this.logger) : undefined;
     this.engagement = new Engagement((uses) => this.call(() => this.body.engaged?.(uses)));
     const { engagement } = this;
+    const voice = options.voice;
+    this.sound = voice?.playback
+      ? new Volume({
+          store: options.tokens,
+          core: this.core,
+          device: manifest.device.id,
+          apply: (level) => voice.setVolume(level),
+          messages: this.messages,
+          logger: this.logger,
+        })
+      : null;
     this.tools = new DeviceTools({
-      tools: options.tools ?? [],
+      tools: [...(options.tools ?? []), ...(this.sound === null ? [] : [this.sound.tool()])],
       engagement,
       messages: this.messages,
       logger: this.logger,
@@ -401,8 +422,8 @@ export class Satellite {
           logger: this.logger,
         })
       : null;
-    const voice = this.codeVoice(setup);
-    this.manifest = manifest.withPairingMethods(pairingMethods(setup, voice !== undefined));
+    const spoken = this.codeVoice(setup);
+    this.manifest = manifest.withPairingMethods(pairingMethods(setup, spoken !== undefined));
     const identify = this.body.identify?.bind(this.body);
     if (this.manifest.has(IDENTIFY) && identify === undefined) {
       throw new ProtocolError(`${IDENTIFY} is declared but the body has no identify()`);
@@ -413,7 +434,7 @@ export class Satellite {
     this.pairing = new Pairing({
       core: this.core,
       manifest: this.manifest,
-      outputs: { display: setup.display, speak: setup.speak, voice },
+      outputs: { display: setup.display, speak: setup.speak, voice: spoken },
       identify: this.manifest.has(IDENTIFY) ? identify : undefined,
       enrollment: setup.enrollment,
       messages: this.messages,
@@ -457,6 +478,23 @@ export class Satellite {
     return this.pairing.enroll(text, method);
   }
 
+  /**
+   * The level the device plays at, 0 (silence) to 100 (as it is): the one kept for it once `run` started. `null`
+   * without a speaker.
+   */
+  get volume(): number | null {
+    return this.sound?.level ?? null;
+  }
+
+  /**
+   * Play at `level` from now on (rounded, kept between 0 and 100), as the assistant's `volume` tool does: for a
+   * hardware button, a slider. Kept beside the token. Resolves with the level now.
+   */
+  setVolume(level: number): Promise<number> {
+    if (this.sound === null) throw new CapabilityNotAllowed("the volume needs a voice with a speaker");
+    return this.sound.set(level);
+  }
+
   /** Whether the link is up and welcomed. */
   get connected(): boolean {
     return this.sender !== null && this.welcome !== null;
@@ -470,6 +508,7 @@ export class Satellite {
   async run(signal?: AbortSignal): Promise<void> {
     if (this.running) throw new Error("this satellite is already running");
     this.running = true;
+    await this.sound?.load(); // before anything plays
     const hearing = new AbortController();
     const heard = this.gate === null ? Promise.resolve() : this.hear(this.gate, hearing.signal);
     const own = this.options.listenFor;

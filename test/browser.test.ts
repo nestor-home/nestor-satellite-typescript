@@ -12,6 +12,7 @@ import {
   webAudioSpeaker,
 } from "../src/voice/index.js";
 import { until } from "./support/core.js";
+import { RecordingSpeaker } from "./support/voice.js";
 
 class Track implements W3cTrack {
   stopped = false;
@@ -79,6 +80,7 @@ class Microphone extends Track {
 let microphone = new Microphone();
 const element: AudioElementLike & { played: number } = {
   srcObject: null,
+  volume: 1,
   played: 0,
   play: async () => {
     element.played += 1;
@@ -189,6 +191,7 @@ async function listening(voice: ReturnType<typeof browserVoice>, gate = marking(
 afterEach(() => {
   vi.unstubAllGlobals();
   element.srcObject = null;
+  element.volume = 1;
   GateNode.last = null;
 });
 
@@ -270,6 +273,27 @@ describe("in a browser", () => {
     expect(element.srcObject).toBeNull();
     expect((GateContext.last as GateContext).inputs.at(-1)?.connected).toBe(false);
     await stop();
+  });
+
+  it("plays the core's voice and its own at the satellite's volume", async () => {
+    browser();
+    const chime = async (level: number) => {
+      const speaker = new RecordingSpeaker();
+      const voice = browserVoice({ element, speaker });
+      voice.setVolume(level);
+      const recorded = voice.recorded?.(new Messages("en"), quietLogger);
+      recorded?.chime();
+      await until(() => speaker.samples > 0 && recorded?.speaking === false);
+      return { voice, peak: speaker.audio().reduce((loudest, sample) => Math.max(loudest, Math.abs(sample)), 0) };
+    };
+    const loud = await chime(100);
+    const { voice, peak } = await chime(40);
+    expect(peak).toBeCloseTo(loud.peak * 0.4, -1);
+    await voice.open({ capture: false, playback: true });
+    expect(element.volume).toBe(0.4);
+    voice.setVolume(70);
+    expect(element.volume).toBe(0.7);
+    await voice.close();
   });
 
   it("hears the microphone until stopped, then stops it and closes Web Audio; a microphone that ends fails", async () => {

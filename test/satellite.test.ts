@@ -1,6 +1,9 @@
 /** A satellite's life against a fake core: pairing, the link and its welcome, text, acks, identify, observations, audio. */
 
 import { createHash } from "node:crypto";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ACKNOWLEDGE,
@@ -29,10 +32,12 @@ import {
   type Tool,
   UPDATE,
   type Updater,
+  VOLUME_TOOL,
   type WakeWord,
   type WakeWordRequest,
   wakeWords,
 } from "../src/index.js";
+import { FileTokenStore, nodeVoice, RecordingSink } from "../src/node/index.js";
 import { type AudioSession, FakeVoice } from "./support/audio.js";
 import { type CoreLink, FakeCore, message, until } from "./support/core.js";
 import { RecordingSpeaker } from "./support/voice.js";
@@ -317,8 +322,8 @@ describe("aloud", () => {
     const names = (voice: FakeVoice) =>
       new Satellite({ core: "http://c", manifest: Manifest.of(DEVICE), tokens: new MemoryTokenStore(), voice }).manifest
         .names;
-    expect([...names(new FakeVoice())]).toEqual([AUDIO_CAPTURE, AUDIO_PLAYBACK, ACKNOWLEDGE]);
-    expect([...names(new FakeVoice({ capture: false }))]).toEqual([AUDIO_PLAYBACK, ACKNOWLEDGE]);
+    expect([...names(new FakeVoice())]).toEqual([AUDIO_CAPTURE, AUDIO_PLAYBACK, TOOLS, ACKNOWLEDGE]);
+    expect([...names(new FakeVoice({ capture: false }))]).toEqual([AUDIO_PLAYBACK, TOOLS, ACKNOWLEDGE]);
     expect(
       () =>
         new Satellite({
@@ -1275,7 +1280,7 @@ describe("an acknowledgement", () => {
     expect([...names(Manifest.of(DEVICE, EXPRESSION))]).toEqual([EXPRESSION, ACKNOWLEDGE]);
     const declared = Manifest.of(DEVICE, ACKNOWLEDGE);
     expect(() => names(declared)).toThrow(/device.acknowledge is declared: it needs/);
-    expect([...names(declared, new FakeVoice())]).toEqual([ACKNOWLEDGE, AUDIO_CAPTURE, AUDIO_PLAYBACK]);
+    expect([...names(declared, new FakeVoice())]).toEqual([ACKNOWLEDGE, AUDIO_CAPTURE, AUDIO_PLAYBACK, TOOLS]);
   });
 
   it("goes to the body and plays the chime on a speaker the core may play on", async () => {
@@ -1302,5 +1307,123 @@ describe("an acknowledgement", () => {
     await link.nextOfType("ack");
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(speaker.samples).toBe(0);
+  });
+});
+
+describe("its volume", () => {
+  /** The loudest sample the sink played from `from` on. */
+  const peak = (sink: RecordingSink, from = 0) =>
+    sink.chunks.slice(from).reduce((loudest, chunk) => Math.max(loudest, ...chunk.map(Math.abs)), 0);
+
+  /** Chime on a linked satellite, until the whole chime reached the sink: its loudest sample. */
+  async function chime(link: CoreLink, sink: RecordingSink, id: string): Promise<number> {
+    const from = sink.chunks.length;
+    link.send(message("intent.acknowledge", {}, id));
+    let heard = -1;
+    let since = 0;
+    await until(() => {
+      if (sink.samples !== heard) [heard, since] = [sink.samples, Date.now()];
+      return sink.chunks.length > from && Date.now() - since > 200; // the chime is played in real time
+    }, 3000);
+    return peak(sink, from);
+  }
+
+  async function called(link: CoreLink, args: Record<string, unknown>, id: string) {
+    link.send(message("intent.tool.call", { call_id: id, name: "volume", arguments: args }, id));
+    return (await link.nextOfType("observation.tool.result")).payload as { output?: string; error?: string };
+  }
+
+  it("is a tool of every device with a speaker, of no other, and no application's tool takes its name", () => {
+    const sent = (voice?: FakeVoice, tools: Tool[] = []) =>
+      new Satellite({
+        core: "http://c",
+        manifest: Manifest.of(DEVICE),
+        tokens: new MemoryTokenStore(),
+        tools,
+        ...(voice ? { voice } : {}),
+      }).manifest;
+    expect(sent(new FakeVoice()).names.has(TOOLS)).toBe(true);
+    expect(sent(new FakeVoice()).tools).toEqual([VOLUME_TOOL]);
+    expect(sent(new FakeVoice({ playback: false })).names.has(TOOLS)).toBe(false);
+    expect(sent().tools).toEqual([]);
+    const own: Tool = { ...VOLUME_TOOL, run: () => "louder" };
+    expect(() => sent(new FakeVoice(), [own])).toThrow("the tool volume is the SDK's own");
+    expect(() => sent(undefined, [own])).toThrow("the tool volume is the SDK's own");
+  });
+
+  it("changes what the speaker plays when the assistant calls it, and says the level now", async () => {
+    const sink = new RecordingSink(16_000);
+    const { core, satellite } = await start([], { voice: nodeVoice({ sink }) });
+    const link = await greet(core, [TOOLS, AUDIO_PLAYBACK]);
+    await until(() => satellite.connected);
+    const loud = await chime(link, sink, "a-1");
+    expect(await called(link, { change: "set", level: 50 }, "c-1")).toEqual({
+      call_id: "c-1",
+      output: "The volume is now 50.",
+    });
+    expect(await chime(link, sink, "a-2")).toBeCloseTo(loud / 2, -1);
+    expect((await called(link, { change: "down" }, "c-2")).output).toBe("The volume is now 35.");
+    expect((await called(link, { change: "set" }, "c-3")).error).toBe("invalid arguments: set needs a level");
+    await called(link, { change: "set", level: 0 }, "c-4");
+    expect(await chime(link, sink, "a-3")).toBe(0); // silence
+    expect((await called(link, { change: "up", level: 90 }, "c-5")).output).toBe("The volume is now 15.");
+    expect(satellite.volume).toBe(15);
+  });
+
+  it("plays at the level it had after a restart, the one the assistant or the application set", async () => {
+    const tokens = new FileTokenStore(join(await mkdtemp(join(tmpdir(), "nestor-")), "state.json"));
+    const core = await FakeCore.start<AudioSession>();
+    const sinks: RecordingSink[] = [];
+    const launch = () => {
+      const sink = new RecordingSink(16_000);
+      sinks.push(sink);
+      const satellite = new Satellite({
+        core: core.url,
+        manifest: Manifest.of(DEVICE),
+        tokens,
+        voice: nodeVoice({ sink }),
+        pairing: { display: () => {}, pollMs: 5 },
+        backoffMs: [5, 20],
+        logger: silent,
+      });
+      const stop = new AbortController();
+      const done = satellite.run(stop.signal);
+      const end = async () => {
+        stop.abort();
+        await done;
+      };
+      return { satellite, sink, stop: end };
+    };
+    try {
+      const first = launch();
+      const link = await greet(core, [TOOLS, AUDIO_PLAYBACK]);
+      const loud = await chime(link, first.sink, "a-1");
+      await called(link, { change: "set", level: 30 }, "c-1");
+      await first.stop();
+
+      const second = launch();
+      const again = await greet(core, [TOOLS, AUDIO_PLAYBACK]);
+      expect(second.satellite.volume).toBe(30);
+      expect(await chime(again, second.sink, "a-2")).toBeCloseTo(loud * 0.3, -1);
+      expect(await second.satellite.setVolume(140)).toBe(100); // a button pressed too long
+      await second.stop();
+
+      const third = launch();
+      await greet(core, [TOOLS, AUDIO_PLAYBACK]);
+      expect(third.satellite.volume).toBe(100);
+      await third.stop();
+    } finally {
+      await core.stop();
+    }
+  });
+
+  it("is not there to set without a speaker", () => {
+    const satellite = new Satellite({
+      core: "http://c",
+      manifest: Manifest.of(DEVICE),
+      tokens: new MemoryTokenStore(),
+    });
+    expect(satellite.volume).toBeNull();
+    expect(() => satellite.setVolume(50)).toThrow(CapabilityNotAllowed);
   });
 });

@@ -67,7 +67,12 @@ describe("nestor-satellite run", () => {
       parse(["run", "--core", "http://c/", "--room", "salon", "--input", "none"], NO_ENV) as never,
       quiet,
     );
-    expect([...satellite.manifest.names]).toEqual(["audio.capture", "audio.playback", "device.acknowledge"]);
+    expect([...satellite.manifest.names]).toEqual([
+      "audio.capture",
+      "audio.playback",
+      "device.tools",
+      "device.acknowledge",
+    ]);
     // A speaker and no screen: the device code is said with the bundled voice.
     expect(satellite.manifest.pairingMethods).toEqual(["device_code.speech", "enrollment.provisioning"]);
     expect(satellite.core).toBe("http://c");
@@ -88,6 +93,7 @@ describe("nestor-satellite run", () => {
       "text.display",
       "audio.capture",
       "audio.playback",
+      "device.tools",
       "device.acknowledge",
     ]);
   });

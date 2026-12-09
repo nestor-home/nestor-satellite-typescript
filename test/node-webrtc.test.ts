@@ -94,6 +94,29 @@ describe("in Node", () => {
     expect(sinks[0]?.stopped).toBe(true);
   });
 
+  it("plays the core's audio at the satellite's volume, the gate hearing the core's voice as it came", async () => {
+    const { wrtc, sinks } = scripted();
+    const sink = new RecordingSink(48_000);
+    const webrtc = nodeVoice({ wrtc, source: new SilenceSource(), sink });
+    const played: Int16Array[] = [];
+    const listening = new AbortController();
+    const heard = webrtc.listen({ pass: (pcm) => pcm, played: (pcm) => void played.push(pcm) }, listening.signal);
+    await webrtc.open({ capture: true, playback: true });
+    const bridge = webrtc as unknown as { incoming(e: { track: W3cTrack }, onAudio: () => void): () => void };
+    const stop = bridge.incoming({ track: { kind: "audio", stop: () => {} } }, () => {});
+    const frame = { samples: new Int16Array(480).fill(3000), sampleRate: 48_000 };
+    webrtc.setVolume(25);
+    sinks[0]?.ondata?.(frame);
+    webrtc.setVolume(0);
+    sinks[0]?.ondata?.(frame);
+    stop();
+    await webrtc.close();
+    listening.abort();
+    await heard;
+    expect(sink.chunks).toEqual([new Int16Array(480).fill(750), new Int16Array(480)]);
+    expect(played).toEqual([frame.samples, frame.samples]); // W5 counts the core's voice, not the speaker's level
+  });
+
   it("lays the chime over the core's frames while they play: one writer on the sink, nothing cut", async () => {
     const { wrtc, sinks } = scripted();
     const sink = new RecordingSink(16_000);

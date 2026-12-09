@@ -8,10 +8,18 @@
  * what the gate passes (silence while the device sleeps) is what a connection sends. The speaker (the
  * sink) also says the device code while pairing, that Nestor cannot be reached, and plays the acknowledgement's
  * chime: while a connection plays the core's audio, the bundled voice is laid over its frames as they arrive, so
- * the sink only ever has one writer.
+ * the sink only ever has one writer. Everything reaches the sink at the satellite's volume.
  */
 
-import type { Gate, MediaNeeds, Peer, PeerEvents, RecordedVoice, Voice } from "../audio.js";
+import {
+  atVolume,
+  type Gate,
+  type MediaNeeds,
+  type Peer,
+  type PeerEvents,
+  type RecordedVoice,
+  type Voice,
+} from "../audio.js";
 import type { Messages } from "../i18n.js";
 import { describe, type Logger, quietLogger } from "../log.js";
 import { BundledVoice, resample } from "../voice/spoken.js";
@@ -93,6 +101,8 @@ class NodeVoice implements Voice, AudioBridge {
   private failure: string | null = null;
   /** Ends the connection's peer, once created. */
   private failed: ((reason: string) => void) | null = null;
+  /** What the sink plays at, 0 to 100. */
+  private level = 100;
 
   constructor(private readonly options: NodeVoiceOptions) {
     this.logger = options.logger ?? quietLogger;
@@ -109,10 +119,19 @@ class NodeVoice implements Voice, AudioBridge {
       await this.startSink();
       return speaker.load(path);
     };
-    const write = (pcm: Int16Array) => (this.overlay === null ? sink.write(pcm) : this.overlay.add(pcm));
+    const write = (pcm: Int16Array) => (this.overlay === null ? this.play(sink, pcm) : this.overlay.add(pcm));
     const flush = () => this.overlay?.clear();
     this.bundled = new BundledVoice({ ...speaker, load, write, flush }, messages, { logger });
     return this.bundled;
+  }
+
+  setVolume(level: number): void {
+    this.level = level;
+  }
+
+  /** The one way to the sink: at the volume. */
+  private play(sink: AudioSink, pcm: Int16Array): void {
+    sink.write(atVolume(pcm, this.level));
   }
 
   async listen(gate: Gate, signal: AbortSignal): Promise<void> {
@@ -213,14 +232,14 @@ class NodeVoice implements Voice, AudioBridge {
       if (sink === null || overlay === null) return;
       const pcm = toMono(data, sink.sampleRate);
       this.gate?.played(pcm); // W5: the core's voice, not the chime
-      sink.write(overlay.over(pcm));
+      this.play(sink, overlay.over(pcm));
     };
     return () => {
       receiver.ondata = null;
       receiver.stop();
       if (this.overlay !== overlay) return;
       this.overlay = null;
-      for (const rest of overlay?.drain() ?? []) sink?.write(rest); // what is left, straight to the sink
+      for (const rest of overlay?.drain() ?? []) if (sink !== null) this.play(sink, rest); // what is left, straight to the sink
     };
   }
 }
