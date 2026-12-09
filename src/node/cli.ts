@@ -241,6 +241,7 @@ export function build(
   wakeWord?: KeywordWakeWord,
 ): Satellite {
   const manifest = new Manifest({ id: args.id, model: args.model, room: args.room, brand: args.brand });
+  let waking = "asleep";
   const satellite: Satellite = new Satellite({
     core: args.core,
     manifest,
@@ -255,7 +256,13 @@ export function build(
     pairing: { enrollment: args.enrollment },
     locale: args.locale,
     logger,
-    body: { waking: (state) => logger.warn(satellite.messages.format("waking", { state })) },
+    body: {
+      engaged: (uses) => {
+        const state = uses.has("voice") ? "awake" : "asleep";
+        if (state !== waking) logger.warn(satellite.messages.format("waking", { state }));
+        waking = state;
+      },
+    },
   });
   return satellite;
 }

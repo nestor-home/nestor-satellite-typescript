@@ -1,8 +1,12 @@
 /** A satellite's life against a fake core: pairing, the link and its welcome, text, acks, identify, observations, audio. */
 
 import { createHash } from "node:crypto";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ACKNOWLEDGE,
   AUDIO_CAPTURE,
   AUDIO_PLAYBACK,
   type Body,
@@ -17,18 +21,23 @@ import {
   PERSON_DETECTION,
   ProtocolError,
   pairingMethods,
+  providedCapabilities,
   type QrScanner,
   Satellite,
   type SatelliteOptions,
   SPEECH_ACTIVITY,
   TEXT_DISPLAY,
   TEXT_INPUT,
+  TOOLS,
+  type Tool,
   UPDATE,
   type Updater,
+  VOLUME_TOOL,
   type WakeWord,
   type WakeWordRequest,
   wakeWords,
 } from "../src/index.js";
+import { FileTokenStore, nodeVoice, RecordingSink } from "../src/node/index.js";
 import { type AudioSession, FakeVoice } from "./support/audio.js";
 import { type CoreLink, FakeCore, message, until } from "./support/core.js";
 import { RecordingSpeaker } from "./support/voice.js";
@@ -313,8 +322,8 @@ describe("aloud", () => {
     const names = (voice: FakeVoice) =>
       new Satellite({ core: "http://c", manifest: Manifest.of(DEVICE), tokens: new MemoryTokenStore(), voice }).manifest
         .names;
-    expect([...names(new FakeVoice())]).toEqual([AUDIO_CAPTURE, AUDIO_PLAYBACK]);
-    expect([...names(new FakeVoice({ capture: false }))]).toEqual([AUDIO_PLAYBACK]);
+    expect([...names(new FakeVoice())]).toEqual([AUDIO_CAPTURE, AUDIO_PLAYBACK, TOOLS, ACKNOWLEDGE]);
+    expect([...names(new FakeVoice({ capture: false }))]).toEqual([AUDIO_PLAYBACK, TOOLS, ACKNOWLEDGE]);
     expect(
       () =>
         new Satellite({
@@ -824,7 +833,7 @@ describe("waking", () => {
         voice,
         locale: "en",
         logger: { ...silent, warn: (line) => warnings.push(line) },
-        body: { waking: (state) => shown.push(state) },
+        body: { engaged: (uses) => shown.push([...uses].join("+") || "rest") },
         ...options,
       },
       core,
@@ -839,7 +848,7 @@ describe("waking", () => {
 
   it("is asleep once welcomed: only silence goes out, nothing woke it (W1)", async () => {
     const { voice, link, satellite, shown } = await linked();
-    expect(satellite.waking).toBe("asleep");
+    expect(satellite.engaged.has("voice")).toBe(false);
     expect([...(voice.hear(frame(9000)) ?? [])].every((sample) => sample === 0)).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(link.received.pending.some((m) => m.type === "observation.wake")).toBe(false);
@@ -851,8 +860,8 @@ describe("waking", () => {
     expect(satellite.wake()).toBe(true);
     expect(first(voice.hear(frame(1200)))).toBe(1200);
     expect(await link.nextOfType("observation.wake")).toMatchObject({ payload: { by: "manual" } });
-    expect(satellite.waking).toBe("awake");
-    expect(shown).toEqual(["awake"]);
+    expect(satellite.engaged.has("voice")).toBe(true);
+    expect(shown).toEqual(["voice"]);
     expect(satellite.wake()).toBe(true); // awake already: nothing more said
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(link.received.pending.some((m) => m.type === "observation.wake")).toBe(false);
@@ -897,14 +906,14 @@ describe("waking", () => {
 
   it("goes back to sleep on intent.sleep, whatever its reason, acknowledged (W4)", async () => {
     const { voice, link, satellite, shown } = await linked();
-    for (const payload of [{ reason: "answered" }, { reason: "a reason of a newer core" }]) {
+    for (const payload of [{ reason: "ended" }, { reason: "a reason of a newer core" }]) {
       satellite.wake();
       link.send(message("intent.sleep", payload, `s-${payload.reason}`));
       await acked(link, `s-${payload.reason}`);
-      expect(satellite.waking).toBe("asleep");
+      expect(satellite.engaged.has("voice")).toBe(false);
       expect(first(voice.hear(frame(1200)))).toBe(0);
     }
-    expect(shown).toEqual(["awake", "asleep", "awake", "asleep"]);
+    expect(shown).toEqual(["voice", "rest", "voice", "rest"]);
   });
 
   it("is cut off by a person: back to sleep, the core told (W4)", async () => {
@@ -920,28 +929,28 @@ describe("waking", () => {
     const { core, link, session, satellite } = await linked();
     satellite.wake();
     session?.drop();
-    await until(() => satellite.waking === "asleep");
+    await until(() => !satellite.engaged.has("voice"));
     await core.audio.next();
     await until(() => satellite.audioConnections === 2);
     satellite.wake();
     link.drop();
-    await until(() => satellite.waking === "asleep");
+    await until(() => !satellite.engaged.has("voice"));
   });
 
   it("listens when the core asks right after its voice played, and confirms it; never before (W5)", async () => {
     const { voice, link, session, satellite } = await linked();
     link.send(message("intent.listen", {}, "l-1"));
     await acked(link, "l-1");
-    expect(satellite.waking).toBe("asleep"); // it played nothing: the core cannot open its microphone
+    expect(satellite.engaged.has("voice")).toBe(false); // it played nothing: the core cannot open its microphone
     session?.speak();
     link.send(message("intent.listen", {}, "l-2"));
     expect(await link.nextOfType("observation.wake")).toMatchObject({ payload: { by: "listen" } });
-    expect(satellite.waking).toBe("awake");
+    expect(satellite.engaged.has("voice")).toBe(true);
     expect(first(voice.hear(frame(1200)))).toBe(1200);
     satellite.cancel(); // cut off: what the core said last no longer opens it
     link.send(message("intent.listen", {}, "l-3"));
     await acked(link, "l-3");
-    expect(satellite.waking).toBe("asleep");
+    expect(satellite.engaged.has("voice")).toBe(false);
   });
 
   it("reports when people speak while it sleeps, with a voice activity, sending no sound (W6)", async () => {
@@ -968,7 +977,7 @@ describe("waking", () => {
     await until(() => voice.gate !== null);
     voice.hear(frame(0)); // its microphone is heard before any link
     expect(satellite.wake()).toBe(false);
-    expect(satellite.waking).toBe("asleep");
+    expect(satellite.engaged.has("voice")).toBe(false);
     expect(warnings).toContain("Woken, but Nestor cannot be reached: back to sleep.");
     await until(() => speaker.samples > 16_000); // "I can't reach Nestor right now.", over a second
   });
@@ -1175,6 +1184,15 @@ describe("the household's wake word (W7)", () => {
     expect(await said(link)).toEqual({ word: "Nestor", engine: "none" });
   });
 
+  it("says which model it cannot load even with no engine at all", async () => {
+    const { link } = await welcomed({}, setting({ model: described() }));
+    expect(await said(link)).toEqual({
+      word: "Nestor",
+      engine: "none",
+      error: "this device cannot load livekit-v2 models",
+    });
+  });
+
   it("is never given to a device without a microphone", async () => {
     const core = await FakeCore.start<AudioSession>();
     await start([], { voice: new FakeVoice({ capture: false }) }, core);
@@ -1184,5 +1202,228 @@ describe("the household's wake word (W7)", () => {
     expect((await link.nextOfType("ack")).payload).toEqual({ of: "w-1" });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(link.received.pending.some((m) => m.type === "observation.wake_word")).toBe(false);
+  });
+});
+
+describe("its tools", () => {
+  const nod = (run: Tool["run"]): Tool => ({
+    name: "nod",
+    description: "Nod the robot's head once, as a yes.",
+    parameters: { type: "object", properties: { times: { type: "integer" } } },
+    risk: "write",
+    run,
+  });
+
+  it("are declared, run when the core calls one and answered, the device engaged meanwhile", async () => {
+    const engaged: string[][] = [];
+    let finish: (text: string) => void = () => {};
+    const tool = nod(() => new Promise<string>((resolve) => (finish = resolve)));
+    const { core } = await start([], { tools: [tool], body: { engaged: (uses) => engaged.push([...uses]) } });
+    const link = await greet(core, [TOOLS]);
+    const { manifest } = (link.hello as { payload: { manifest: { capabilities: unknown; tools: unknown } } }).payload;
+    expect(manifest.capabilities).toEqual([{ name: TOOLS }]);
+    expect(manifest.tools).toEqual([
+      { name: "nod", description: tool.description, parameters: tool.parameters, risk: "write" },
+    ]);
+    link.send(message("intent.tool.call", { call_id: "c-1", name: "nod", arguments: { times: 2 } }, "t-1"));
+    expect((await link.nextOfType("ack")).payload).toEqual({ of: "t-1" });
+    await until(() => engaged.length === 1);
+    finish("nodded twice");
+    expect((await link.nextOfType("observation.tool.result")).payload).toEqual({
+      call_id: "c-1",
+      output: "nodded twice",
+    });
+    expect(engaged).toEqual([["tool"], []]);
+  });
+
+  it("are not run when the household did not allow them, the call answered all the same", async () => {
+    const run = vi.fn(() => "nodded");
+    const { core } = await start([], { tools: [nod(run)] });
+    const link = await greet(core, []);
+    link.send(message("intent.tool.call", { call_id: "c-1", name: "nod", arguments: {} }, "t-1"));
+    expect((await link.nextOfType("ack")).payload).toEqual({ of: "t-1" });
+    expect((await link.nextOfType("observation.tool.result")).payload).toEqual({
+      call_id: "c-1",
+      error: "this device's tools are not allowed",
+    });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("are taken from a manifest that already declares them, each declared one needing its handler", () => {
+    const tool = nod(() => "nodded");
+    const manifest = providedCapabilities(Manifest.of(DEVICE), { tools: [tool] });
+    expect(providedCapabilities(manifest, { tools: [tool] }).toJSON()).toEqual(manifest.toJSON());
+    expect(
+      () => new Satellite({ core: "http://core", manifest, tokens: new MemoryTokenStore(), tools: [tool] }),
+    ).not.toThrow();
+    expect(() => providedCapabilities(manifest, {})).toThrow("the tool nod is declared: it needs a handler");
+    expect(() => providedCapabilities(manifest, { tools: [{ ...tool, risk: "read" }] })).toThrow(
+      "the tool nod is declared otherwise than the one given",
+    );
+  });
+
+  it("are refused when declared without handlers", () => {
+    expect(
+      () =>
+        new Satellite({ core: "http://core", manifest: Manifest.of(DEVICE, TOOLS), tokens: new MemoryTokenStore() }),
+    ).toThrow(/tools/);
+  });
+});
+
+describe("an acknowledgement", () => {
+  it("is declared by a device that can show it: a speaker for the chime, or a body that expresses", () => {
+    const names = (manifest: Manifest, voice?: FakeVoice) =>
+      new Satellite({ core: "http://c", manifest, tokens: new MemoryTokenStore(), ...(voice ? { voice } : {}) })
+        .manifest.names;
+    expect(names(Manifest.of(DEVICE), new FakeVoice({ playback: false })).has(ACKNOWLEDGE)).toBe(false);
+    expect(names(Manifest.of(DEVICE)).has(ACKNOWLEDGE)).toBe(false); // in writing only: nothing to show it with
+    expect([...names(Manifest.of(DEVICE, EXPRESSION))]).toEqual([EXPRESSION, ACKNOWLEDGE]);
+    const declared = Manifest.of(DEVICE, ACKNOWLEDGE);
+    expect(() => names(declared)).toThrow(/device.acknowledge is declared: it needs/);
+    expect([...names(declared, new FakeVoice())]).toEqual([ACKNOWLEDGE, AUDIO_CAPTURE, AUDIO_PLAYBACK, TOOLS]);
+  });
+
+  it("goes to the body and plays the chime on a speaker the core may play on", async () => {
+    const speaker = new RecordingSpeaker();
+    const acknowledged = vi.fn();
+    const { voice, core } = await voiced({ speaker });
+    await start([], { voice, body: { acknowledge: acknowledged } }, core);
+    const link = await greet(core, [AUDIO_PLAYBACK]);
+    link.send(message("intent.acknowledge", {}, "a-1"));
+    expect((await link.nextOfType("ack")).payload).toEqual({ of: "a-1" });
+    expect(acknowledged).toHaveBeenCalledOnce();
+    await until(() => speaker.samples > 0);
+    const chime = speaker.audio();
+    expect(chime.length).toBeLessThan(16_000 * 0.5); // a short chime, not words
+    expect(chime.some((sample) => Math.abs(sample) > 1000)).toBe(true);
+  });
+
+  it("is silent where the core may not play", async () => {
+    const speaker = new RecordingSpeaker();
+    const { voice, core } = await voiced({ speaker });
+    await start([], { voice, body: { acknowledge: () => {} } }, core);
+    const link = await greet(core, [AUDIO_CAPTURE]);
+    link.send(message("intent.acknowledge", {}, "a-1"));
+    await link.nextOfType("ack");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(speaker.samples).toBe(0);
+  });
+});
+
+describe("its volume", () => {
+  /** The loudest sample the sink played from `from` on. */
+  const peak = (sink: RecordingSink, from = 0) =>
+    sink.chunks.slice(from).reduce((loudest, chunk) => Math.max(loudest, ...chunk.map(Math.abs)), 0);
+
+  /** Chime on a linked satellite, until the whole chime reached the sink: its loudest sample. */
+  async function chime(link: CoreLink, sink: RecordingSink, id: string): Promise<number> {
+    const from = sink.chunks.length;
+    link.send(message("intent.acknowledge", {}, id));
+    let heard = -1;
+    let since = 0;
+    await until(() => {
+      if (sink.samples !== heard) [heard, since] = [sink.samples, Date.now()];
+      return sink.chunks.length > from && Date.now() - since > 200; // the chime is played in real time
+    }, 3000);
+    return peak(sink, from);
+  }
+
+  async function called(link: CoreLink, args: Record<string, unknown>, id: string) {
+    link.send(message("intent.tool.call", { call_id: id, name: "volume", arguments: args }, id));
+    return (await link.nextOfType("observation.tool.result")).payload as { output?: string; error?: string };
+  }
+
+  it("is a tool of every device with a speaker, of no other, and no application's tool takes its name", () => {
+    const sent = (voice?: FakeVoice, tools: Tool[] = []) =>
+      new Satellite({
+        core: "http://c",
+        manifest: Manifest.of(DEVICE),
+        tokens: new MemoryTokenStore(),
+        tools,
+        ...(voice ? { voice } : {}),
+      }).manifest;
+    expect(sent(new FakeVoice()).names.has(TOOLS)).toBe(true);
+    expect(sent(new FakeVoice()).tools).toEqual([VOLUME_TOOL]);
+    expect(sent(new FakeVoice({ playback: false })).names.has(TOOLS)).toBe(false);
+    expect(sent().tools).toEqual([]);
+    const own: Tool = { ...VOLUME_TOOL, run: () => "louder" };
+    expect(() => sent(new FakeVoice(), [own])).toThrow("the tool volume is the SDK's own");
+    expect(() => sent(undefined, [own])).toThrow("the tool volume is the SDK's own");
+  });
+
+  it("changes what the speaker plays when the assistant calls it, and says the level now", async () => {
+    const sink = new RecordingSink(16_000);
+    const { core, satellite } = await start([], { voice: nodeVoice({ sink }) });
+    const link = await greet(core, [TOOLS, AUDIO_PLAYBACK]);
+    await until(() => satellite.connected);
+    const loud = await chime(link, sink, "a-1");
+    expect(await called(link, { change: "set", level: 50 }, "c-1")).toEqual({
+      call_id: "c-1",
+      output: "The volume is now 50.",
+    });
+    expect(await chime(link, sink, "a-2")).toBeCloseTo(loud / 2, -1);
+    expect((await called(link, { change: "down" }, "c-2")).output).toBe("The volume is now 35.");
+    expect((await called(link, { change: "set" }, "c-3")).error).toBe("invalid arguments: set needs a level");
+    await called(link, { change: "set", level: 0 }, "c-4");
+    expect(await chime(link, sink, "a-3")).toBe(0); // silence
+    expect((await called(link, { change: "up", level: 90 }, "c-5")).output).toBe("The volume is now 15.");
+    expect(satellite.volume).toBe(15);
+  });
+
+  it("plays at the level it had after a restart, the one the assistant or the application set", async () => {
+    const tokens = new FileTokenStore(join(await mkdtemp(join(tmpdir(), "nestor-")), "state.json"));
+    const core = await FakeCore.start<AudioSession>();
+    const sinks: RecordingSink[] = [];
+    const launch = () => {
+      const sink = new RecordingSink(16_000);
+      sinks.push(sink);
+      const satellite = new Satellite({
+        core: core.url,
+        manifest: Manifest.of(DEVICE),
+        tokens,
+        voice: nodeVoice({ sink }),
+        pairing: { display: () => {}, pollMs: 5 },
+        backoffMs: [5, 20],
+        logger: silent,
+      });
+      const stop = new AbortController();
+      const done = satellite.run(stop.signal);
+      const end = async () => {
+        stop.abort();
+        await done;
+      };
+      return { satellite, sink, stop: end };
+    };
+    try {
+      const first = launch();
+      const link = await greet(core, [TOOLS, AUDIO_PLAYBACK]);
+      const loud = await chime(link, first.sink, "a-1");
+      await called(link, { change: "set", level: 30 }, "c-1");
+      await first.stop();
+
+      const second = launch();
+      const again = await greet(core, [TOOLS, AUDIO_PLAYBACK]);
+      expect(second.satellite.volume).toBe(30);
+      expect(await chime(again, second.sink, "a-2")).toBeCloseTo(loud * 0.3, -1);
+      expect(await second.satellite.setVolume(140)).toBe(100); // a button pressed too long
+      await second.stop();
+
+      const third = launch();
+      await greet(core, [TOOLS, AUDIO_PLAYBACK]);
+      expect(third.satellite.volume).toBe(100);
+      await third.stop();
+    } finally {
+      await core.stop();
+    }
+  });
+
+  it("is not there to set without a speaker", () => {
+    const satellite = new Satellite({
+      core: "http://c",
+      manifest: Manifest.of(DEVICE),
+      tokens: new MemoryTokenStore(),
+    });
+    expect(satellite.volume).toBeNull();
+    expect(() => satellite.setVolume(50)).toThrow(CapabilityNotAllowed);
   });
 });

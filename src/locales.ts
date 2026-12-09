@@ -64,6 +64,8 @@ wake-word-failed = { $engine ->
     [keywords] Listening for "{ $word }" by keywords, not with its own model ({ $error }).
    *[none] Not listening for "{ $word }" ({ $error }).
 }
+tool-failed = The tool { $name } failed ({ $error }).
+volume-not-kept = The volume is { $level } but could not be saved: it will be back to the saved one after a restart ({ $error }).
 waking = { $state ->
     [awake] Listening.
    *[asleep] Asleep.
@@ -129,6 +131,8 @@ wake-word-failed = { $engine ->
     [keywords] « { $word } » est écouté par mots-clés, pas avec son propre modèle ({ $error }).
    *[none] « { $word } » n'est pas écouté ({ $error }).
 }
+tool-failed = L'outil { $name } a échoué ({ $error }).
+volume-not-kept = Le volume est à { $level } mais n'a pas pu être enregistré : il reviendra au dernier enregistré au redémarrage ({ $error }).
 waking = { $state ->
     [awake] J'écoute.
    *[asleep] Endormi.
@@ -182,4 +186,6 @@ export type MessageId =
   | "wake-word-variant-dropped"
   | "wake-word-model-downloading"
   | "wake-word-failed"
+  | "tool-failed"
+  | "volume-not-kept"
   | "waking";

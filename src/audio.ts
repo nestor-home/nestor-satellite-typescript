@@ -77,6 +77,18 @@ export interface Voice {
   createPeer(events: PeerEvents): Peer | Promise<Peer>;
   /** Release what `open` opened; called after each connection, and when the satellite stops. */
   close(): Promise<void>;
+  /**
+   * Play everything from now on at `level`, 0 (silence) to 100 (as it is): the core's voice, a call, the bundled
+   * voice and its chime, all through the one way the voice plays. The satellite sets it (the `volume` tool).
+   */
+  setVolume(level: number): void;
+}
+
+/** `pcm` played at `level` (0 to 100): each sample times `level / 100`; the same array at 100. */
+export function atVolume(pcm: Int16Array, level: number): Int16Array {
+  if (level >= 100) return pcm;
+  const gain = level / 100;
+  return pcm.map((sample) => Math.round(sample * gain));
 }
 
 /**
@@ -113,12 +125,17 @@ export class VoiceHold {
 /** The sentences the bundled voice says whole, each from one recorded clip. */
 export type RecordedSentence = "core-unreachable-speech";
 
-/** What says something aloud by itself, from recorded clips (`BundledVoice`): the next one cuts the one being said. */
+/**
+ * What says something aloud by itself, from recorded clips (`BundledVoice`), or chimes: the next one cuts the one
+ * being played.
+ */
 export interface RecordedVoice {
   /** Say a device code. */
   sayCode(code: string): void;
   /** Say one of the recorded sentences. */
   say(sentence: RecordedSentence): void;
+  /** Play the short chime that says a quick action succeeded (`intent.acknowledge`). */
+  chime(): void;
   /** Whether something is being said. */
   readonly speaking: boolean;
   stop(): void;

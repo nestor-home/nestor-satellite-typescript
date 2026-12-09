@@ -1,6 +1,7 @@
 /**
  * The browser's own voice: `RTCPeerConnection`, the microphone through `getUserMedia`, the core's
- * voice through an `<audio>` element, the device code said with the bundled voice through Web Audio.
+ * voice through an `<audio>` element, the device code said with the bundled voice through Web Audio. Both play at
+ * the satellite's volume: the element's `volume`, and the bundled voice's samples.
  *
  * The microphone is heard for the satellite's life, from `run`, and goes through the SDK's gate
  * (`../wake.ts`) in an `AudioWorklet`: its frames reach the gate, and what the gate returns (silence
@@ -9,7 +10,15 @@
  * gesture: start the satellite from a click.
  */
 
-import type { Gate, MediaNeeds, Peer, PeerEvents, RecordedVoice, Voice } from "../audio.js";
+import {
+  atVolume,
+  type Gate,
+  type MediaNeeds,
+  type Peer,
+  type PeerEvents,
+  type RecordedVoice,
+  type Voice,
+} from "../audio.js";
 import type { Messages } from "../i18n.js";
 import { describe, type Logger, quietLogger } from "../log.js";
 import { BundledVoice, type Speaker } from "./spoken.js";
@@ -18,6 +27,8 @@ import { type AudioBridge, W3cPeer, type W3cPeerConnectionConstructor, type W3cT
 /** What this adapter needs of an `<audio>` element (an `HTMLAudioElement` fits). */
 export interface AudioElementLike {
   srcObject: unknown;
+  /** 0 to 1: the core's voice plays at the satellite's volume. */
+  volume: number;
   play(): Promise<void>;
 }
 
@@ -176,6 +187,8 @@ class BrowserVoice implements Voice, AudioBridge {
   private sending: GateGraph | null = null;
   private element: AudioElementLike | null = null;
   private playing = false;
+  /** What everything plays at, 0 to 100. */
+  private level = 100;
 
   constructor(private readonly options: BrowserVoiceOptions) {
     this.logger = options.logger ?? quietLogger;
@@ -185,9 +198,20 @@ class BrowserVoice implements Voice, AudioBridge {
   }
 
   recorded(messages: Messages, logger: Logger): RecordedVoice | undefined {
-    return this.playback && this.speaker !== undefined
-      ? new BundledVoice(this.speaker, messages, { logger })
-      : undefined;
+    const speaker = this.speaker;
+    if (!this.playback || speaker === undefined) return undefined;
+    const atLevel: Speaker = {
+      sampleRate: speaker.sampleRate,
+      load: (path) => speaker.load(path),
+      write: (pcm) => speaker.write(atVolume(pcm, this.level)),
+      flush: () => speaker.flush?.(),
+    };
+    return new BundledVoice(atLevel, messages, { logger });
+  }
+
+  setVolume(level: number): void {
+    this.level = level;
+    if (this.element !== null) this.element.volume = level / 100;
   }
 
   async listen(gate: Gate, signal: AbortSignal): Promise<void> {
@@ -240,6 +264,7 @@ class BrowserVoice implements Voice, AudioBridge {
     this.connection = media.RTCPeerConnection;
     this.playing = needs.playback && this.playback;
     if (this.playing) this.element = this.options.element ?? (media.Audio ? new media.Audio() : null);
+    if (this.element !== null) this.element.volume = this.level / 100;
     // What the gate passes: silence until the microphone is heard.
     if (needs.capture && this.capture) this.sending = await this.acquire();
   }

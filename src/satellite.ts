@@ -35,6 +35,12 @@
  * (fetched from `GET /satellites/{device_id}/wake-model/{sha256}` and its SHA-256 checked), and says how it
  * listens in `observation.wake_word` (`none` without an engine). The `word` option is listened for until then.
  *
+ * `tools` declare `device.tools`: the assistant can call them in the conversations held through the device, and the
+ * satellite answers each call (`./tools.ts`). Whatever occupies the device (awake, a call, a live view, a still
+ * picture, a tool call) is told to the body as one set (`Body.engaged`); `intent.acknowledge` goes to the body and,
+ * with a speaker, plays the bundled chime. A device with a speaker also offers the SDK's own `volume` tool
+ * (`./volume.ts`): the level the assistant or the application (`setVolume`) sets is kept in the `TokenStore`.
+ *
  * An `updater` declares `device.update`: once welcomed with it allowed, the satellite says where its
  * software stands and installs the newer version it found when a person asks (`./update.ts`).
  *
@@ -43,6 +49,7 @@
  * the core opens on the link (`./media.ts`, rules M1 to M6).
  */
 
+import { deepCompareStrict } from "@cfworker/json-schema";
 import {
   type MediaNeeds,
   type Peer,
@@ -54,16 +61,19 @@ import {
 import { type Body, callBody } from "./body.js";
 import { readEnrollment } from "./codes.js";
 import { Dispatcher, type TextDisplay } from "./dispatch.js";
+import { Engagement, type Use } from "./engaged.js";
 import { Messages } from "./i18n.js";
 import { LINK_CLOSE, linkUrl, OPEN, platformWebSocket, type WebSocketConstructor } from "./link.js";
 import { describe, type Logger, quietLogger } from "./log.js";
 import type { Camera, MediaIndicator, MediaSessions } from "./media.js";
 import { type EnrollOutcome, type Fetch, HttpError, Pairing, PairingError, type PairingOutputs } from "./pairing.js";
 import {
+  ACKNOWLEDGE,
   AUDIO_CAPTURE,
   AUDIO_PLAYBACK,
   capability,
   type EnrollmentMethod,
+  EXPRESSION,
   IDENTIFY,
   Manifest,
   MEDIA_INDICATOR,
@@ -74,13 +84,16 @@ import {
   SPEECH_ACTIVITY,
   TEXT_DISPLAY,
   TEXT_INPUT,
+  TOOLS,
   UPDATE,
   VIDEO_CAPTURE,
 } from "./protocol.js";
 import { Backoff, sleep } from "./time.js";
 import type { TokenStore } from "./tokens.js";
+import { DeviceTools, type Tool } from "./tools.js";
 import { SoftwareUpdates, UPDATE_CHECK_MS, type Updater } from "./update.js";
-import { type VoiceActivity, WakeGate, type WakeModelFile, type WakeWord, type Waking } from "./wake.js";
+import { VOLUME_TOOL, Volume } from "./volume.js";
+import { type VoiceActivity, WakeGate, type WakeModelFile, type WakeWord } from "./wake.js";
 import {
   DEFAULT_WAKE_SENSITIVITY,
   hello,
@@ -224,6 +237,12 @@ export interface SatelliteOptions {
    * declares `device.update`.
    */
   readonly updater?: Updater;
+  /**
+   * What the device can do for the assistant beyond talking (move, show, measure): offered to the model in the
+   * conversations held through the device. Declares `device.tools`, at most 20 with the SDK's own `volume`,
+   * offered by a device with a speaker: an application's tool cannot take that name.
+   */
+  readonly tools?: readonly Tool[];
   /** The language of what the device says to people (`fr`, `en-GB`…); by default the platform's. */
   readonly locale?: string | readonly string[];
   /** First and longest delay between attempts (link and audio). */
@@ -246,17 +265,35 @@ const PROVIDED = [
   [UPDATE, "an updater"],
   [VIDEO_CAPTURE, "a camera"],
   [MEDIA_INDICATOR, "an onMedia callback"],
+  [TOOLS, "tools, or a voice with a speaker (the volume)"],
+  [ACKNOWLEDGE, `a voice with a speaker (the chime) or ${EXPRESSION} (a nod)`],
 ] as const;
 
 /** What a driver gives a satellite, from which its capabilities follow. */
-export type Provided = Pick<SatelliteOptions, "text" | "voice" | "wakeWord" | "vad" | "updater" | "camera" | "onMedia">;
+export type Provided = Pick<
+  SatelliteOptions,
+  "text" | "voice" | "wakeWord" | "vad" | "updater" | "camera" | "onMedia" | "tools"
+>;
 
 /**
- * The manifest with the `text.*`, `audio.*`, `device.update`, `video.capture` and `media.indicator`
- * capabilities the driver provides; one it does not is refused.
+ * The manifest with the `text.*`, `audio.*`, `device.update`, `video.capture`, `media.indicator` and
+ * `device.tools` capabilities the driver provides, and its tools (the SDK's `volume` with a speaker); one it does
+ * not is refused.
  */
 export function providedCapabilities(manifest: Manifest, given: Provided = {}): Manifest {
-  const { text = {}, voice } = given;
+  const { text = {}, voice, tools: own = [] } = given;
+  if (own.some((tool) => tool.name === VOLUME_TOOL.name)) {
+    throw new ProtocolError(`the tool ${VOLUME_TOOL.name} is the SDK's own: name yours otherwise`);
+  }
+  const tools = [...own, ...(voice?.playback === true ? [VOLUME_TOOL] : [])];
+  for (const declared of manifest.tools) {
+    const handled = tools.find((tool) => tool.name === declared.name);
+    if (handled === undefined) throw new ProtocolError(`the tool ${declared.name} is declared: it needs a handler`);
+    const { name, description, parameters, risk } = handled;
+    if (!deepCompareStrict({ name, description, parameters, risk }, { ...declared })) {
+      throw new ProtocolError(`the tool ${declared.name} is declared otherwise than the one given`);
+    }
+  }
   const listeners = [
     ["a wake word", given.wakeWord],
     ["a vad", given.vad],
@@ -275,16 +312,20 @@ export function providedCapabilities(manifest: Manifest, given: Provided = {}): 
     [UPDATE]: given.updater !== undefined,
     [VIDEO_CAPTURE]: given.camera !== undefined,
     [MEDIA_INDICATOR]: given.onMedia !== undefined,
+    [TOOLS]: tools.length > 0,
+    // The SDK handles it whenever it can show it: the chime on a speaker, or a body that expresses.
+    [ACKNOWLEDGE]: voice?.playback === true || manifest.has(EXPRESSION),
   };
   const added = [];
   for (const [name, needs] of PROVIDED) {
     if (manifest.has(name) && !has[name]) throw new ProtocolError(`${name} is declared: it needs ${needs}`);
     if (has[name] && !manifest.has(name)) added.push(capability(name));
   }
-  if (added.length === 0) return manifest;
+  if (added.length === 0 && tools.length === 0) return manifest;
   return new Manifest(manifest.device, [...manifest.capabilities, ...added], {
     software: manifest.software,
     pairingMethods: manifest.pairingMethods,
+    tools,
   });
 }
 
@@ -324,6 +365,12 @@ export class Satellite {
   private readonly gate: WakeGate | null;
   /** The bundled voice, on a voice with a speaker. */
   private readonly recorded: RecordedVoice | undefined;
+  /** What occupies the device, told to the body. */
+  private readonly engagement: Engagement;
+  /** The device's tools; it answers calls even when it offers none. */
+  private readonly tools: DeviceTools;
+  /** The level the device plays at, on a voice with a speaker. */
+  private readonly sound: Volume | null;
   /** Sends on the welcomed link; `null` while there is none. */
   private sender: ((message: SatelliteMessage) => boolean) | null = null;
   private running = false;
@@ -345,19 +392,38 @@ export class Satellite {
     const manifest = providedCapabilities(options.manifest, options);
     this.updates = options.updater ? new SoftwareUpdates(options.updater, this.messages, this.logger) : null;
     this.recorded = options.voice?.playback ? options.voice.recorded?.(this.messages, this.logger) : undefined;
+    this.engagement = new Engagement((uses) => this.call(() => this.body.engaged?.(uses)));
+    const { engagement } = this;
+    const voice = options.voice;
+    this.sound = voice?.playback
+      ? new Volume({
+          store: options.tokens,
+          core: this.core,
+          device: manifest.device.id,
+          apply: (level) => voice.setVolume(level),
+          messages: this.messages,
+          logger: this.logger,
+        })
+      : null;
+    this.tools = new DeviceTools({
+      tools: [...(options.tools ?? []), ...(this.sound === null ? [] : [this.sound.tool()])],
+      engagement,
+      messages: this.messages,
+      logger: this.logger,
+    });
     this.gate = options.voice?.capture
       ? new WakeGate({
           word: options.wakeWord,
           vad: options.vad,
           send: (capability, message) => this.offer(capability, message),
-          changed: (state) => this.call(() => this.body.waking?.(state)),
+          changed: (awake) => (awake ? this.engagement.begin("voice") : this.engagement.end("voice")),
           unreachable: () => this.unreachable(),
           messages: this.messages,
           logger: this.logger,
         })
       : null;
-    const voice = this.codeVoice(setup);
-    this.manifest = manifest.withPairingMethods(pairingMethods(setup, voice !== undefined));
+    const spoken = this.codeVoice(setup);
+    this.manifest = manifest.withPairingMethods(pairingMethods(setup, spoken !== undefined));
     const identify = this.body.identify?.bind(this.body);
     if (this.manifest.has(IDENTIFY) && identify === undefined) {
       throw new ProtocolError(`${IDENTIFY} is declared but the body has no identify()`);
@@ -368,7 +434,7 @@ export class Satellite {
     this.pairing = new Pairing({
       core: this.core,
       manifest: this.manifest,
-      outputs: { display: setup.display, speak: setup.speak, voice },
+      outputs: { display: setup.display, speak: setup.speak, voice: spoken },
       identify: this.manifest.has(IDENTIFY) ? identify : undefined,
       enrollment: setup.enrollment,
       messages: this.messages,
@@ -412,6 +478,23 @@ export class Satellite {
     return this.pairing.enroll(text, method);
   }
 
+  /**
+   * The level the device plays at, 0 (silence) to 100 (as it is): the one kept for it once `run` started. `null`
+   * without a speaker.
+   */
+  get volume(): number | null {
+    return this.sound?.level ?? null;
+  }
+
+  /**
+   * Play at `level` from now on (rounded, kept between 0 and 100), as the assistant's `volume` tool does: for a
+   * hardware button, a slider. Kept beside the token. Resolves with the level now.
+   */
+  setVolume(level: number): Promise<number> {
+    if (this.sound === null) throw new CapabilityNotAllowed("the volume needs a voice with a speaker");
+    return this.sound.set(level);
+  }
+
   /** Whether the link is up and welcomed. */
   get connected(): boolean {
     return this.sender !== null && this.welcome !== null;
@@ -425,6 +508,7 @@ export class Satellite {
   async run(signal?: AbortSignal): Promise<void> {
     if (this.running) throw new Error("this satellite is already running");
     this.running = true;
+    await this.sound?.load(); // before anything plays
     const hearing = new AbortController();
     const heard = this.gate === null ? Promise.resolve() : this.hear(this.gate, hearing.signal);
     const own = this.options.listenFor;
@@ -487,9 +571,12 @@ export class Satellite {
     return this.sender?.(message) ?? false;
   }
 
-  /** Where the microphone stands: asleep (only silence goes out) or awake (it goes to the core). */
-  get waking(): Waking {
-    return this.microphone().state;
+  /**
+   * What occupies the device now: `voice` while it is awake (its microphone goes to the core), a `call`, a `live`
+   * view, a `snapshot` being taken, a `tool` call running. Empty when it rests.
+   */
+  get engaged(): ReadonlySet<Use> {
+    return this.engagement.uses;
   }
 
   /**
@@ -626,7 +713,8 @@ export class Satellite {
     let voiceHold = new VoiceHold(null);
     // Once welcomed, for a device that films or can be called: loaded then, a satellite in writing never loads it.
     let sessions: Promise<MediaSessions | null> = Promise.resolve(null);
-    const checks = new AbortController();
+    // Ends with the link: the update checks and the tool calls running.
+    const link = new AbortController();
     const url = linkUrl(this.core, this.manifest.device.id);
     const socket = new Socket(url);
     const send = (message: SatelliteMessage) => {
@@ -641,16 +729,23 @@ export class Satellite {
     };
     const media = (id: string, intent: MediaIntent) => void sessions.then((live) => live?.handle(id, intent));
     const gate = this.gate;
-    const dispatcher = new Dispatcher(
-      this.body,
-      send,
-      this.logger,
-      this.options.text?.display,
+    const dispatcher = new Dispatcher(this.body, send, {
+      logger: this.logger,
+      display: this.options.text?.display,
       update,
       media,
-      gate?.handle.bind(gate),
-      (setting) => this.applyWakeWord(setting, token),
-    );
+      ...(gate === null ? {} : { wake: gate.handle.bind(gate) }),
+      wakeWord: (setting) => this.applyWakeWord(setting, token),
+      tool: (intent) => {
+        const allowed = this.allows(TOOLS);
+        void Promise.resolve().then(() => this.tools.call(intent, send, link.signal, allowed)); // after the ack
+      },
+      acknowledge: () => {
+        // Never over the recorded voice, nor into a call: the chime cuts and garbles nothing.
+        const free = this.recorded?.speaking === false && !this.engagement.uses.has("call");
+        if (free && this.allows(AUDIO_PLAYBACK)) this.recorded?.chime();
+      },
+    });
     socket.onopen = () => {
       this.connections += 1;
       send(hello(this.manifest, token));
@@ -695,6 +790,7 @@ export class Satellite {
               voiceHold: hold,
               gate,
               onMedia,
+              engagement: this.engagement,
               messages: this.messages,
               logger: this.logger,
             }),
@@ -704,7 +800,7 @@ export class Satellite {
           },
         );
       }
-      if (updates !== null && this.welcome?.capabilities.has(UPDATE)) this.checkUpdates(updates, send, checks.signal);
+      if (updates !== null && this.welcome?.capabilities.has(UPDATE)) this.checkUpdates(updates, send, link.signal);
     };
     socket.onclose = (event) => end(event.code, event.reason);
     socket.onerror = () => {}; // the close that follows says why
@@ -720,7 +816,7 @@ export class Satellite {
       socket.onopen = socket.onmessage = socket.onclose = null;
       if (socket.readyState <= OPEN) socket.close(1000);
       this.sender = null;
-      checks.abort();
+      link.abort();
       await voiceHold.end();
       await (await sessions)?.close();
       if (welcomed) this.call(() => this.body.connected?.(false));
@@ -755,9 +851,8 @@ export class Satellite {
     let error: string | null = null;
     let retry = false;
     const applied = (how: WakeEngine) => ({ setting, engine: how, error, retry });
-    if (engine === undefined) return applied("none");
     if (model !== undefined && token !== null) {
-      if (engine.formats?.includes(model.format)) {
+      if (engine?.formats?.includes(model.format)) {
         try {
           return applied(await engine.listen({ ...request, model: await this.wakeModel(model, token) }));
         } catch (failure) {
@@ -768,6 +863,7 @@ export class Satellite {
         error = `this device cannot load ${model.format} models`;
       }
     }
+    if (engine === undefined) return applied("none");
     try {
       return applied(await engine.listen(request));
     } catch (failure) {

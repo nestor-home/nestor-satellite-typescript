@@ -5,11 +5,14 @@ import { type DeviceState, forgotten, type RefusedCodes, readState, type TokenSt
 import type { RefusalReason } from "../wire.js";
 
 /**
- * One device's state for one core (its token, the enrollment codes refused to it, hashed), in a
- * JSON file readable by its owner only (mode 600), the same format as the Python SDK's.
+ * One device's state for one core (its token, the enrollment codes refused to it, hashed, its volume), in a
+ * JSON file readable by its owner only (mode 600), the same format as the Python SDK's. Changes are made one
+ * after the other: a volume kept while the token is saved loses neither.
  */
 export class FileTokenStore implements TokenStore {
   readonly path: string;
+  /** The last change, read then written: the next one waits for it. */
+  private changing: Promise<void> = Promise.resolve();
 
   constructor(path: string) {
     this.path = resolve(path.startsWith("~/") ? `${homedir()}${path.slice(1)}` : path);
@@ -24,7 +27,7 @@ export class FileTokenStore implements TokenStore {
   }
 
   async forget(): Promise<void> {
-    await this.write(forgotten(await this.read()));
+    await this.serial(async () => this.write(forgotten(await this.read())));
   }
 
   async refused(core: string, deviceId: string): Promise<RefusedCodes> {
@@ -35,8 +38,25 @@ export class FileTokenStore implements TokenStore {
     await this.change(core, deviceId, (state) => ({ ...state, refused: { ...state.refused, [hash]: reason } }));
   }
 
+  async volume(core: string, deviceId: string): Promise<number> {
+    return readState(await this.read(), core, deviceId).volume;
+  }
+
+  async keepVolume(core: string, deviceId: string, level: number): Promise<void> {
+    await this.change(core, deviceId, (state) => ({ ...state, volume: level }));
+  }
+
   private async change(core: string, deviceId: string, change: (state: DeviceState) => DeviceState): Promise<void> {
-    await this.write(writeState(core, deviceId, change(readState(await this.read(), core, deviceId))));
+    await this.serial(async () =>
+      this.write(writeState(core, deviceId, change(readState(await this.read(), core, deviceId)))),
+    );
+  }
+
+  /** Run `step` once the changes before it ended, failed or not. */
+  private serial(step: () => Promise<void>): Promise<void> {
+    const next = this.changing.then(step, step);
+    this.changing = next.catch(() => {});
+    return next;
   }
 
   private async read(): Promise<string | null> {

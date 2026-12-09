@@ -40,10 +40,10 @@ it("hears nothing from a wake word that fails or says what the protocol cannot c
   const { gate: listening, sent } = gate({ word, logger: { ...quietLogger, warn: (line) => warn.push(line) } });
   // the first frame was heard by gate(): the crash
   expect(listening.pass(new Int16Array(320), 16_000)).toEqual(new Int16Array(320)); // a score of 1.3
-  expect([listening.state, sent]).toEqual(["asleep", []]);
+  expect([listening.awake, sent]).toEqual([false, []]);
   expect(warn).toHaveLength(2);
   listening.pass(new Int16Array(320), 16_000); // a word it can say
-  expect(listening.state).toBe("awake");
+  expect(listening.awake).toBe(true);
 });
 
 /** 20 ms of the core's voice, and of its silence, as they are played. */
@@ -57,17 +57,17 @@ it("does not count the voice of a call as the core's (W5)", () => {
   listening.use(null);
   listening.use("assistant");
   listening.handle({ type: "intent.listen" });
-  expect([listening.state, sent]).toEqual(["asleep", []]);
+  expect([listening.awake, sent]).toEqual([false, []]);
 });
 
 it("does not count the core's silence as its voice (W5)", () => {
   const { gate: listening, sent } = gate();
   listening.played(hush);
   listening.handle({ type: "intent.listen" });
-  expect([listening.state, sent]).toEqual(["asleep", []]);
+  expect([listening.awake, sent]).toEqual([false, []]);
   listening.played(voice);
   listening.handle({ type: "intent.listen" });
-  expect(listening.state).toBe("awake");
+  expect(listening.awake).toBe(true);
 });
 
 it("listens when asked within 3 s of the core's voice, and not a moment later (W5)", () => {
@@ -76,10 +76,10 @@ it("listens when asked within 3 s of the core's voice, and not a moment later (W
   listening.played(voice);
   now = LISTEN_AFTER_MS + 1;
   listening.handle({ type: "intent.listen" });
-  expect([listening.state, sent]).toEqual(["asleep", []]);
+  expect([listening.awake, sent]).toEqual([false, []]);
   listening.played(voice);
   now += LISTEN_AFTER_MS;
   listening.handle({ type: "intent.listen" });
-  expect(listening.state).toBe("awake");
+  expect(listening.awake).toBe(true);
   expect(sent.map((m) => m.payload)).toEqual([{ by: "listen" }]);
 });

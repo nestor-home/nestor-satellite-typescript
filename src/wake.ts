@@ -42,9 +42,6 @@ const ONSET_MS = 100;
 /** A frame of the core's voice louder than this (of 32767) is its voice, not silence. */
 const VOICED_PEAK = 256;
 
-/** Where the microphone stands, for the body to show it. */
-export type Waking = "asleep" | "awake";
-
 /** What the microphone goes to: the audio connection with the assistant, or a call a person opened. */
 export type MicrophoneUser = "assistant" | "call";
 
@@ -160,8 +157,8 @@ export interface WakeGateOptions {
   readonly vad?: VoiceActivity | undefined;
   /** Sends a message that needs `capability`: `false` when it cannot go (no link, not allowed). */
   readonly send: (capability: string, message: SatelliteMessage) => boolean;
-  /** The state changed; returns at once. */
-  readonly changed: (state: Waking) => void;
+  /** It woke (`true`) or fell asleep; returns at once. */
+  readonly changed: (awake: boolean) => void;
   /** Woken without a core to send to; returns at once. */
   readonly unreachable: () => void;
   readonly messages: Messages;
@@ -219,7 +216,8 @@ class Frames {
 }
 
 export class WakeGate implements Gate {
-  state: Waking = "asleep";
+  /** Its microphone goes to the core; asleep otherwise. */
+  awake = false;
   private readonly word: WakeWord | undefined;
   private readonly vad: VoiceActivity | undefined;
   private readonly now: () => number;
@@ -260,7 +258,7 @@ export class WakeGate implements Gate {
     const vad = this.vad;
     const speech = vad === undefined ? null : this.detect("vad", () => vad.speech(pcm, sampleRate));
     const heard: Heard = { pcm, speech };
-    if (this.state === "awake") {
+    if (this.awake) {
       this.pending.keep(heard, this.onset);
       // Behind real time: silence is skipped, down to what the voice activity has not told yet (W3).
       while (
@@ -322,21 +320,21 @@ export class WakeGate implements Gate {
 
   /** A manual action (W2): whether it is awake now. */
   wake(): boolean {
-    return this.state === "awake" || this.rise(wake("manual"), []);
+    return this.awake || this.rise(wake("manual"), []);
   }
 
   /** A person cut it off while awake (W4): whether it was. The core's last words no longer open it (W5). */
   cancel(): boolean {
-    if (this.state !== "awake") return false;
+    if (!this.awake) return false;
     this.playedAt = null;
     this.options.send(AUDIO_CAPTURE, wakeCancelled());
-    this.set("asleep");
+    this.set(false);
     return true;
   }
 
   /** `intent.sleep` (W4); already asleep, nothing changes. */
   sleep(): void {
-    if (this.state === "awake") this.set("asleep");
+    this.set(false);
   }
 
   /**
@@ -349,13 +347,13 @@ export class WakeGate implements Gate {
       return;
     }
     if (
-      this.state === "asleep" &&
+      !this.awake &&
       this.open &&
       this.playedAt !== null &&
       this.now() - this.playedAt <= LISTEN_AFTER_MS &&
       this.options.send(AUDIO_CAPTURE, wake("listen"))
     ) {
-      this.set("awake");
+      this.set(true);
     }
   }
 
@@ -384,7 +382,7 @@ export class WakeGate implements Gate {
       this.options.unreachable(); // nobody to wake for: the device says so, and sleeps on
       return false;
     }
-    this.set("awake");
+    this.set(true);
     for (const frame of backlog) this.pending.keep(frame, 0);
     return true;
   }
@@ -403,11 +401,11 @@ export class WakeGate implements Gate {
     }
   }
 
-  private set(state: Waking): void {
-    if (state === this.state) return;
-    this.state = state;
+  private set(awake: boolean): void {
+    if (awake === this.awake) return;
+    this.awake = awake;
     this.forget();
-    this.options.changed(state);
+    this.options.changed(awake);
   }
 
   /** Nothing heard before carries over to what comes next: the ring, the backlog, the detectors' state. */

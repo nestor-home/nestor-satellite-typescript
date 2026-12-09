@@ -24,11 +24,15 @@ src/              the core: runs anywhere, imports no platform API and no WebRTC
 ├── protocol.ts   values of nestor.satellite/1: Device, Capability, Manifest, pairing methods, Behavior…
 ├── codes.ts      enrollment codes (Crockford base32) and pairing URIs (nestor+http://…/?code=…)
 ├── wire.ts       the JSON envelope and the pairing bodies: what the satellite sends, strict parsing of the core's
-├── dispatch.ts   intents to the Body and the text display, acks, welcome
-├── body.ts       Body: what a driver implements to carry out intents
+├── dispatch.ts   intents to the Body, the text display and the other handlers, acks, welcome
+├── body.ts       Body: what a driver implements to carry out intents, engaged (Use) and acknowledge
+├── engaged.ts    Engagement: what occupies the device (voice, call, live, snapshot, tool), told as one set
+├── tools.ts      Tool and DeviceTools: the device's own tools, each call checked, timed out and answered
+├── volume.ts     Volume: the SDK's own `volume` tool on a device with a speaker, its level kept in the TokenStore
+├── metaschema.ts The JSON Schema 2020-12 meta-schema (BSD-3-Clause), that every tool's schema is checked against
 ├── pairing.ts    Pairing: enrollment code or device code, enroll while pending, refusals (kept hashed), 429 (fetch)
 ├── i18n.ts       Messages: every sentence for people, through Fluent; locales.ts holds en and fr
-├── tokens.ts     TokenStore (token and refused codes' hashes), MemoryTokenStore, LocalStorageTokenStore
+├── tokens.ts     TokenStore (token, refused codes' hashes, volume), MemoryTokenStore, LocalStorageTokenStore
 ├── link.ts       the link's WebSocket (the platform's), its URL and close codes
 ├── time.ts       sleep (cut short by a signal) and Backoff, the growing delay between attempts
 ├── update.ts     Updater: what a device that updates its own software provides; reports and installs (U1-U3)
@@ -36,14 +40,15 @@ src/              the core: runs anywhere, imports no platform API and no WebRTC
 │                 gate, WebRTC audio offered once welcomed with audio allowed and `welcome.voice`;
 │                 VoiceHold, the voice that steps aside during a call
 ├── wake.ts       WakeGate: rules W1 to W6 of waking, between the microphone and the audio connection;
-│                 WakeWord and VoiceActivity ports, wakeWords (engines by model format), Waking
+│                 WakeWord and VoiceActivity ports, wakeWords (engines by model format)
 ├── media.ts      Camera port, MediaSessions: rules M1 to M6 of watching and calling (loaded once welcomed,
 │                 only by a device with a camera or a voice)
 ├── satellite.ts  Satellite: pairing, the link (hello/welcome, reconnection), text, observations, audio, the
 │                 household's wake word (W7: welcome.wake, intent.wake_word, its model checked), QrScanner port
 ├── voice/        @nestor-home/satellite/voice: browserVoice (getUserMedia, an <audio> element), W3cPeer over
-│                 any RTCPeerConnection (the gate in an AudioWorklet), BundledVoice (the device code and
-│                 "Nestor cannot be reached", from the clips), webAudioSpeaker, browserSpeech
+│                 any RTCPeerConnection (the gate in an AudioWorklet), BundledVoice (the device code,
+│                 "Nestor cannot be reached" and the acknowledgement's chime, from the clips),
+│                 webAudioSpeaker, browserSpeech
 ├── video/        @nestor-home/satellite/video: browserCamera (getUserMedia), patternCamera (a canvas),
 │                 browsers only; stills as JPEG through a canvas
 ├── node/         @nestor-home/satellite/node: nodeVoice (@roamhq/wrtc), PCM audio (and sinkSpeaker),
@@ -62,7 +67,8 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
 
 1. **The main entry point stays platform-free and needs no WebRTC.** Nothing it loads imports
    `node:*`, `src/node/`, `src/voice/`, `src/qr/` or a WebRTC library (`test/independence.test.ts`
-   walks its imports); its one dependency is `@fluent/bundle`, which runs anywhere. The link uses the
+   walks its imports); its dependencies run anywhere: `@fluent/bundle`, and `@cfworker/json-schema`, which
+   checks a tool's arguments against its schema without generating code (no `eval`, so a strict CSP keeps working). The link uses the
    platform's standard `WebSocket`; audio sits behind the `Voice` port. `@roamhq/wrtc` stays an
    optional peer dependency, loaded by `nodeVoice` only; `sherpa-onnx` too, loaded by `keywordWakeWord` on its
    first word. The media sessions (`media.ts`) are loaded
@@ -88,7 +94,8 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
    logged, never allowed to break the link. Physical safety lives in the driver.
 6. **Capabilities are honest.** `text.*` and `audio.*` follow from what the driver provides (a
    `text.display` callback, `text.input`, a `voice` with a microphone or a speaker, a `vad` for
-   `audio.speech_activity`, an `updater` for `device.update`); declaring one without it throws. Typed
+   `audio.speech_activity`, an `updater` for `device.update`, `tools` or a speaker (the SDK's `volume`) for `device.tools` and the manifest's
+   `tools`, a speaker or `expression.emotion` for `device.acknowledge`); declaring one without it throws. Typed
    text and observations need their capability declared and allowed. The microphone is heard for the
    satellite's life, on the device, and opened again with a growing delay when it fails: pairing and
    the link never wait for it; a voice that fails is offered again while the link is up.
@@ -108,7 +115,9 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     `../nestor-satellite-python/src/nestor_satellite/voice/` (refresh with
     `cp -R ../nestor-satellite-python/src/nestor_satellite/voice/. voice/`). The
     sentences are `device-code-speech` and `core-unreachable-speech` (one clip); cutting the first into clips follows the Python SDK's algorithm
-    exactly. Changing that sentence means recording its clips again (`scripts/voice.py` there).
+    exactly. Changing that sentence means recording its clips again (`scripts/voice.py` there). The sounds
+    without words (`sounds` in `index.json`: `acknowledge`, the chime of `intent.acknowledge`) are synthesised
+    by the same script.
 11. **Media sessions keep M1 to M6 in the SDK** (`media.ts`): a connection only for an
     `intent.media.open` of the link and what `welcome` allowed, an end at `close`, `max_s` and when the
     link drops (camera and microphone released), `onMedia` before anything is offered, the voice hung up
@@ -127,6 +136,24 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     WebAssembly, Apache-2.0, about 16 MB): npm has no sherpa-onnx build for browsers, and no permissive
     voice activity detector runs in both without a heavy runtime (Silero through onnxruntime weighs tens of
     MB). Drivers plug their own `WakeWord` and `VoiceActivity`.
+13. **The device's tools and what occupies it are the SDK's** (`tools.ts`, `engaged.ts`): every
+    `intent.tool.call` is answered exactly once by `observation.tool.result` (output cut to 8,000
+    characters, error to 500), whatever happens: each tool's schema checked against the JSON Schema
+    meta-schema when the satellite is built (`metaschema.ts`, a copy of the published one), the arguments
+    against the schema before the handler runs (a schema that cannot be checked is an `error` too), a
+    call while `device.tools` is not allowed refused with an `error`, the handler stopped after
+    `TOOL_TIMEOUT_MS` (9 s, before the core's 10 s; the error is sent then, but `tool` stays engaged until
+    the handler really ends) or when the link ends (nothing sent then). `Body.engaged` hears the whole set
+    of uses (`voice`, `call`, `live`, `snapshot`, `tool`) only when it changes; the SDK counts them, a
+    driver never declares them. `device.acknowledge` is declared by the SDK when the device can show an
+    acknowledgement (a speaker, or `expression.emotion`); `intent.acknowledge` goes to the body and, with
+    `audio.playback` allowed, plays the bundled chime, never while the recorded voice speaks or a call is open; in Node it is laid
+    over the core's frames as they arrive (one writer on the sink), in a browser Web Audio mixes it with
+    the core's voice. A device with a speaker offers the SDK's own `volume` tool (`volume.ts`), never an
+    application's tool of that name: `up`/`down` by 15, or `set` 0 to 100, a linear gain the voice applies on all
+    it plays (`Voice.setVolume`: the sink in Node, the `<audio>` element and the bundled voice's samples in a
+    browser), kept as `volume` in the store's JSON (left out at 100), read and set by the app (`setVolume`). The
+    names, texts and limits are the same in the Python and Rust SDKs: change them in all three or none.
 
 ## Conformance
 

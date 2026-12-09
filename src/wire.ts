@@ -4,9 +4,10 @@
  * Messages on the link, a WebSocket: one JSON envelope `{type, id, at, payload}` per text frame.
  *
  * The satellite sends `hello` (its manifest and token) first, then `ack`s, observations
- * (`observation.wake`, `observation.wake.cancelled` and `observation.wake_word` included), typed text,
- * `update.status` and `media.snapshot`; the core sends `welcome` and `intent.*` (`intent.media.*`,
- * `intent.listen`, `intent.sleep` and `intent.wake_word` included). Reading is strict about the messages this SDK knows (a malformed one is a
+ * (`observation.wake`, `observation.wake.cancelled`, `observation.wake_word` and `observation.tool.result`
+ * included), typed text, `update.status` and `media.snapshot`; the core sends `welcome` and `intent.*`
+ * (`intent.media.*`, `intent.listen`, `intent.sleep`, `intent.wake_word`, `intent.tool.call` and
+ * `intent.acknowledge` included). Reading is strict about the messages this SDK knows (a malformed one is a
  * `ProtocolError`) and lenient about the ones it does not: an unknown type from a newer core is
  * returned as `null`, so it never breaks an older driver.
  *
@@ -39,6 +40,11 @@ export const MAX_SESSION_S = 3600;
 export const MAX_WAKE_WORD = 64;
 /** `welcome.wake` and `intent.wake_word`: at most 10 other spellings of the word, each 1 to 64 characters. */
 export const MAX_WAKE_VARIANTS = 10;
+/** `intent.tool.call`: a call's id holds 1 to 64 characters. */
+export const MAX_TOOL_CALL_ID = 64;
+/** `observation.tool.result`: what a tool returns is cut to 8,000 characters, why it failed to 500. */
+export const MAX_TOOL_OUTPUT = 8000;
+export const MAX_TOOL_ERROR = 500;
 /** The sensitivity when nothing else says: the engine's own balance between false wakes and misses. */
 export const DEFAULT_WAKE_SENSITIVITY = 0.5;
 /** A dedicated model's format: free text, lower case (`livekit-v2`, `openwakeword`, a custom one). */
@@ -76,6 +82,9 @@ export type WakeWordMessage = Envelope<
   "observation.wake_word",
   { readonly word: string; readonly engine: WakeEngine; readonly error?: string }
 >;
+/** What a tool call gave: its text (`output`), or why it failed (`error`), never both. */
+export type ToolOutcome = { readonly output: string } | { readonly error: string };
+export type ToolResultMessage = Envelope<"observation.tool.result", { readonly call_id: string } & ToolOutcome>;
 export type TextInputMessage = Envelope<"input.text", { readonly text: string }>;
 /** Where the device's own software stands: `version` goes with every state but `current`. */
 export const UPDATE_STATES = ["current", "available", "installing", "failed"] as const;
@@ -95,6 +104,7 @@ export type SatelliteMessage =
   | WakeMessage
   | WakeCancelledMessage
   | WakeWordMessage
+  | ToolResultMessage
   | TextInputMessage
   | UpdateStatusMessage
   | MediaSnapshotMessage;
@@ -167,15 +177,42 @@ export function wakeWord(word: string, engine: WakeEngine, error: string | null)
   return envelope("observation.wake_word", {
     word: wakeWordText(word, "observation.wake_word.word"),
     engine,
-    ...(error === null ? {} : { error: bounded(error, MAX_WAKE_ERROR) }),
+    ...(error === null ? {} : { error: bounded(error, MAX_WAKE_ERROR, "observation.wake_word.error") }),
+  });
+}
+
+/** What the tool call `callId` gave: its output cut to 8,000 characters, or why it failed cut to 500. */
+export function toolResult(callId: string, outcome: ToolOutcome): ToolResultMessage {
+  const call_id = toolCallId(callId, "observation.tool.result.call_id");
+  if ("output" in outcome) {
+    const { output } = outcome;
+    if (typeof output !== "string") throw new ProtocolError("observation.tool.result.output must be a string");
+    return envelope("observation.tool.result", { call_id, output: cut(output, MAX_TOOL_OUTPUT) });
+  }
+  return envelope("observation.tool.result", {
+    call_id,
+    error: bounded(outcome.error, MAX_TOOL_ERROR, "observation.tool.result.error"),
   });
 }
 
 /** `text` cut to `max` characters (code points); empty, it is refused. */
-function bounded(text: string, max: number): string {
+function bounded(text: string, max: number, where: string): string {
+  if (typeof text !== "string" || text.length === 0) throw new ProtocolError(`${where} cannot be empty`);
+  return cut(text, max);
+}
+
+/** `text` cut to `max` characters (code points), an ellipsis marking the cut. */
+function cut(text: string, max: number): string {
+  if (text.length <= max) return text; // never more code points than UTF-16 units
   const all = [...text];
-  if (all.length === 0) throw new ProtocolError("observation.wake_word.error cannot be empty");
   return all.length <= max ? text : `${all.slice(0, max - 1).join("")}…`;
+}
+
+function toolCallId(value: unknown, where: string): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_TOOL_CALL_ID) {
+    throw new ProtocolError(`${where} must be 1 to ${MAX_TOOL_CALL_ID} characters`);
+  }
+  return value;
 }
 
 function wakeWordText(word: unknown, where: string): string {
@@ -343,17 +380,31 @@ export interface ListenIntent {
   readonly type: "intent.listen";
 }
 
-/** Why the core puts the device to sleep. */
-export const SLEEP_REASONS = ["answered", "no_speech"] as const;
-export type SleepReason = (typeof SLEEP_REASONS)[number];
-
-/** Back to sleep (W4), whatever the reason: one a newer core added is `null`, and still puts it to sleep. */
+/** Back to sleep (W4), whatever reason the core gives: none is a reason to stay awake. */
 export interface SleepIntent {
   readonly type: "intent.sleep";
-  readonly reason: SleepReason | null;
 }
 
 export type WakeIntent = ListenIntent | SleepIntent;
+
+/**
+ * The assistant calls one of the device's tools (`device.tools`): answer with `observation.tool.result` of the
+ * same `callId`.
+ */
+export interface ToolCallIntent {
+  readonly type: "intent.tool.call";
+  readonly callId: string;
+  readonly name: string;
+  readonly arguments: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * A quick action succeeded: show it briefly (a nod, a light) or play the bundled chime, no words. Sent to a device
+ * with `audio.playback` or `expression.emotion`.
+ */
+export interface AcknowledgeIntent {
+  readonly type: "intent.acknowledge";
+}
 export type Intent =
   | BehaviorIntent
   | ExpressionIntent
@@ -363,7 +414,9 @@ export type Intent =
   | UpdateIntent
   | MediaIntent
   | WakeIntent
-  | WakeWordIntent;
+  | WakeWordIntent
+  | ToolCallIntent
+  | AcknowledgeIntent;
 export type CoreMessage = Welcome | Intent;
 
 export interface Received {
@@ -454,10 +507,20 @@ function read(type: string, payload: Record<string, unknown>): CoreMessage | nul
     case "intent.media.close":
       exactKeys(payload, ["session"], ["session"], type);
       return { type, session: session(payload.session, type) };
-    case "intent.sleep": {
-      // Any intent.sleep puts the device to sleep (W4): what it carries is never a reason to stay awake.
-      return { type, reason: SLEEP_REASONS.find((reason) => reason === payload.reason) ?? null };
+    case "intent.sleep":
+      return { type }; // any intent.sleep puts the device to sleep (W4), whatever its reason
+    case "intent.tool.call": {
+      exactKeys(payload, ["call_id", "name", "arguments"], ["call_id", "name", "arguments"], type);
+      const { name } = payload;
+      if (typeof name !== "string" || name.length === 0) throw new ProtocolError(`${type}.name must be a string`);
+      return {
+        type,
+        callId: toolCallId(payload.call_id, `${type}.call_id`),
+        name,
+        arguments: record(payload.arguments, `${type}.arguments`),
+      };
     }
+    case "intent.acknowledge":
     case "intent.beat":
     case "intent.identify":
     case "intent.listen":

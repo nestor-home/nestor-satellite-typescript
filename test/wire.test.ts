@@ -130,14 +130,9 @@ describe("reading the core", () => {
   });
 
   it("puts the device to sleep on any intent.sleep, a reason it does not know or none included", () => {
-    expect(wire.parse(of("intent.sleep", { reason: "no_speech" })).message).toEqual({
-      type: "intent.sleep",
-      reason: "no_speech",
-    });
-    expect(wire.parse(of("intent.sleep", { reason: "bored", extra: 1 })).message).toEqual({
-      type: "intent.sleep",
-      reason: null,
-    });
+    for (const payload of [{ reason: "ended" }, { reason: "bored", extra: 1 }, {}]) {
+      expect(wire.parse(of("intent.sleep", payload)).message).toEqual({ type: "intent.sleep" });
+    }
   });
 
   it("ignores a message type it does not know, so that a newer core does not break it", () => {

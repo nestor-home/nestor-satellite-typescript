@@ -108,12 +108,15 @@ async function start({ room, id, enrollment, voice, speak, qr, camera }: Start):
         void document.body.offsetWidth; // restart the animation
         document.body.classList.add("identify");
       },
-      // Asleep or awake: the talk button shows whether the microphone goes to Nestor.
-      waking: (state) => {
-        talk.dataset.waking = state;
-        talk.textContent = state === "awake" ? "Listening: tap to stop" : "Asleep: tap to talk";
-        log(`waking ${state}`);
+      // What occupies the device: the talk button shows whether the microphone goes to Nestor (voice).
+      engaged: (uses) => {
+        const awake = uses.has("voice");
+        talk.dataset.waking = awake ? "awake" : "asleep";
+        talk.textContent = awake ? "Listening: tap to stop" : "Asleep: tap to talk";
+        log(`engaged: ${[...uses].join(", ") || "nothing"}`);
       },
+      // A quick action succeeded (the bundled chime plays too, when the tab talks aloud).
+      acknowledge: () => log("acknowledge"),
       connected: (up) => {
         code.hidden = true;
         enrollForm.hidden = true;

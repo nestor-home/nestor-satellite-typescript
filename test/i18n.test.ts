@@ -17,6 +17,7 @@ const ARGS = {
   variant: "Ritchie",
   name: "kws-model",
   megabytes: 18,
+  level: 40,
 };
 
 const catalogues = { en, fr };

@@ -11,7 +11,7 @@ const message = (type: string, payload: Record<string, unknown>, id = "m-1") => 
 function setup(body: Body = {}, display?: TextDisplay) {
   const replies: wire.AckMessage[] = [];
   const logger: Logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn() };
-  const dispatcher = new Dispatcher(body, (reply) => replies.push(reply), logger, display);
+  const dispatcher = new Dispatcher(body, (reply) => replies.push(reply), { logger, display });
   const handle = (data: unknown) => dispatcher.handle(typeof data === "string" ? data : JSON.stringify(data));
   return { dispatcher, replies, logger, handle };
 }

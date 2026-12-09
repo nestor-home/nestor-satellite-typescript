@@ -145,6 +145,13 @@ export class FakeVoice implements Voice, Answerer<AudioSession> {
     this.sending = false;
   }
 
+  /** What the satellite asked it to play at. */
+  level = 100;
+
+  setVolume(level: number): void {
+    this.level = level;
+  }
+
   createPeer(events: PeerEvents): Peer {
     const peer = new FakePeer(events, this);
     this.peers.push(peer);

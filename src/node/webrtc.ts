@@ -6,10 +6,20 @@
  * `@roamhq/wrtc` is an optional peer dependency, loaded only for an audio connection. The microphone
  * (the source) is heard for the satellite's life, every frame through the SDK's gate (`../wake.ts`):
  * what the gate passes (silence while the device sleeps) is what a connection sends. The speaker (the
- * sink) also says the device code while pairing, and that Nestor cannot be reached.
+ * sink) also says the device code while pairing, that Nestor cannot be reached, and plays the acknowledgement's
+ * chime: while a connection plays the core's audio, the bundled voice is laid over its frames as they arrive, so
+ * the sink only ever has one writer. Everything reaches the sink at the satellite's volume.
  */
 
-import type { Gate, MediaNeeds, Peer, PeerEvents, RecordedVoice, Voice } from "../audio.js";
+import {
+  atVolume,
+  type Gate,
+  type MediaNeeds,
+  type Peer,
+  type PeerEvents,
+  type RecordedVoice,
+  type Voice,
+} from "../audio.js";
 import type { Messages } from "../i18n.js";
 import { describe, type Logger, quietLogger } from "../log.js";
 import { BundledVoice, resample } from "../voice/spoken.js";
@@ -80,6 +90,8 @@ class NodeVoice implements Voice, AudioBridge {
   private sinkStarted: Promise<void> | null = null;
   /** The bundled voice, which plays on the sink too: a connection that ends does not cut it off. */
   private bundled: BundledVoice | null = null;
+  /** What the bundled voice still has to play over the core's frames, while a connection plays them. */
+  private overlay: Overlay | null = null;
   private playing = false;
   private track: W3cTrack | null = null;
   private pumping: Promise<void> | null = null;
@@ -89,6 +101,8 @@ class NodeVoice implements Voice, AudioBridge {
   private failure: string | null = null;
   /** Ends the connection's peer, once created. */
   private failed: ((reason: string) => void) | null = null;
+  /** What the sink plays at, 0 to 100. */
+  private level = 100;
 
   constructor(private readonly options: NodeVoiceOptions) {
     this.logger = options.logger ?? quietLogger;
@@ -105,8 +119,19 @@ class NodeVoice implements Voice, AudioBridge {
       await this.startSink();
       return speaker.load(path);
     };
-    this.bundled = new BundledVoice({ ...speaker, load }, messages, { logger });
+    const write = (pcm: Int16Array) => (this.overlay === null ? this.play(sink, pcm) : this.overlay.add(pcm));
+    const flush = () => this.overlay?.clear();
+    this.bundled = new BundledVoice({ ...speaker, load, write, flush }, messages, { logger });
     return this.bundled;
+  }
+
+  setVolume(level: number): void {
+    this.level = level;
+  }
+
+  /** The one way to the sink: at the volume. */
+  private play(sink: AudioSink, pcm: Int16Array): void {
+    sink.write(atVolume(pcm, this.level));
   }
 
   async listen(gate: Gate, signal: AbortSignal): Promise<void> {
@@ -199,17 +224,60 @@ class NodeVoice implements Voice, AudioBridge {
     if (this.wrtc === null) return () => {};
     const receiver = new this.wrtc.nonstandard.RTCAudioSink(event.track);
     const sink = this.playing ? (this.options.sink ?? null) : null;
+    // The core's frames keep coming (silence between its words): the bundled voice rides on them.
+    const overlay = sink === null ? null : new Overlay();
+    this.overlay = overlay;
     receiver.ondata = (data) => {
       onAudio();
-      if (sink === null) return;
+      if (sink === null || overlay === null) return;
       const pcm = toMono(data, sink.sampleRate);
-      this.gate?.played(pcm); // W5
-      sink.write(pcm);
+      this.gate?.played(pcm); // W5: the core's voice, not the chime
+      this.play(sink, overlay.over(pcm));
     };
     return () => {
       receiver.ondata = null;
       receiver.stop();
+      if (this.overlay !== overlay) return;
+      this.overlay = null;
+      for (const rest of overlay?.drain() ?? []) if (sink !== null) this.play(sink, rest); // what is left, straight to the sink
     };
+  }
+}
+
+/** Audio laid over a stream's frames, as they come: added to them, sample by sample, and clipped. */
+class Overlay {
+  private readonly queue: Int16Array[] = [];
+
+  add(pcm: Int16Array): void {
+    this.queue.push(pcm);
+  }
+
+  /** `frame` with as much of the queued audio as it holds laid over it. */
+  over(frame: Int16Array): Int16Array {
+    if (this.queue.length === 0) return frame;
+    const mixed = new Int16Array(frame);
+    let at = 0;
+    while (at < mixed.length) {
+      const next = this.queue[0];
+      if (next === undefined) break;
+      const taken = Math.min(next.length, mixed.length - at);
+      for (let i = 0; i < taken; i++) {
+        mixed[at + i] = Math.max(-32768, Math.min(32767, (mixed[at + i] ?? 0) + (next[i] ?? 0)));
+      }
+      at += taken;
+      if (taken === next.length) this.queue.shift();
+      else this.queue[0] = next.subarray(taken);
+    }
+    return mixed;
+  }
+
+  clear(): void {
+    this.queue.length = 0;
+  }
+
+  /** What is still queued, emptied. */
+  drain(): Int16Array[] {
+    return this.queue.splice(0);
   }
 }
 
