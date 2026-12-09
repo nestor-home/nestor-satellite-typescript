@@ -1,13 +1,14 @@
 /**
  * The main entry point runs in browsers and needs no WebRTC: nothing it loads may reach Node, the
- * Node adapter, the voice or a WebRTC library. Its only dependency is Fluent, which runs anywhere.
+ * Node adapter, the voice or a WebRTC library. Its dependencies, Fluent and a JSON Schema validator without
+ * code generation, run anywhere.
  */
 
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
 const SRC = new URL("../src/", import.meta.url);
-const PLATFORM_FREE = ["@fluent/bundle"];
+const PLATFORM_FREE = ["@fluent/bundle", "@cfworker/json-schema"];
 
 function imports(file: URL): string[] {
   const source = readFileSync(file, "utf8");
@@ -35,7 +36,7 @@ it("loads neither the voice, nor Node, nor the Node adapter, nor the QR reader",
   expect(modules.filter((path) => path.includes("/"))).toEqual([]);
 });
 
-it.each(loaded())("%s imports nothing but the SDK and Fluent, and no platform API", (path) => {
+it.each(loaded())("%s imports nothing but the SDK, Fluent and the validator, and no platform API", (path) => {
   const source = readFileSync(new URL(path, SRC), "utf8");
   expect(imports(new URL(path, SRC)).filter((spec) => !spec.startsWith("./") && !PLATFORM_FREE.includes(spec))).toEqual(
     [],

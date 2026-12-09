@@ -6,9 +6,9 @@
  * Physical safety (limits, watchdogs) belongs to the driver and never depends on the link.
  */
 
+import type { Use } from "./engaged.js";
 import { describe, type Logger } from "./log.js";
 import type { Behavior, Expression } from "./protocol.js";
-import type { Waking } from "./wake.js";
 
 export interface Body {
   /** The assistant's attitude changed (idle, listening, thinking, speaking): show it until the next. */
@@ -28,10 +28,16 @@ export interface Body {
   /** The link to the core came up (welcomed) or went down. */
   connected?(up: boolean): void;
   /**
-   * The microphone fell asleep (only silence goes out) or woke (it goes to the core): show that it
-   * listens while `awake`.
+   * What occupies the device changed: the whole set now (`voice` awake for the assistant, a `call`, a `live` view,
+   * a `snapshot` being taken, a `tool` call running). Show that it is busy while the set is not empty (a robot
+   * raises its head), and rest when it empties.
    */
-  waking?(state: Waking): void;
+  engaged?(uses: ReadonlySet<Use>): void;
+  /**
+   * A quick action the assistant took succeeded: show it briefly (a nod, a light), no words. A device with a
+   * speaker also plays the bundled chime.
+   */
+  acknowledge?(): void;
 }
 
 /** Call the body: a failing body is the driver's bug, logged and never allowed to break the link. */

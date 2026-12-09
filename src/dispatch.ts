@@ -1,9 +1,9 @@
 /**
  * What the satellite does with each message from the core: hand intents to the body (the
  * assistant's words to the text display, an update to the updater, media sessions and pictures to
- * the sessions, listening and sleeping to the microphone's gate, the household's wake word to the satellite) and
- * acknowledge them, take note of the welcome. The link
- * reports itself up to the body once it is welcomed.
+ * the sessions, listening and sleeping to the microphone's gate, the household's wake word to the satellite,
+ * tool calls to the device's tools, an acknowledgement to the body and the chime) and acknowledge them,
+ * take note of the welcome. The link reports itself up to the body once it is welcomed.
  */
 
 import { type Body, callBody } from "./body.js";
@@ -13,6 +13,7 @@ import {
   ack,
   type MediaIntent,
   parse,
+  type ToolCallIntent,
   type WakeIntent,
   type WakeSetting,
   type Welcome,
@@ -23,22 +24,36 @@ export type Outcome = "nothing" | "welcomed";
 /** Shows the assistant's words; `final`: the last message of a turn. */
 export type TextDisplay = (text: string, final: boolean) => void;
 
+/** Where intents other than the body's go; each returns at once. */
+export interface Handlers {
+  readonly logger?: Logger;
+  /** `intent.text`. */
+  readonly display?: TextDisplay | undefined;
+  /** `intent.update`. */
+  readonly update?: (version: string) => void;
+  /** Media intents, with their id (a picture names the intent it answers). */
+  readonly media?: (id: string, intent: MediaIntent) => void;
+  /** `intent.listen` and `intent.sleep`, for the microphone's gate. */
+  readonly wake?: (intent: WakeIntent) => void;
+  /** `intent.wake_word`: the household's word to listen for. */
+  readonly wakeWord?: (setting: WakeSetting) => void;
+  /** `intent.tool.call`: one of the device's tools to run. */
+  readonly tool?: (intent: ToolCallIntent) => void;
+  /** `intent.acknowledge`, besides the body's: the bundled chime. */
+  readonly acknowledge?: () => void;
+}
+
 export class Dispatcher {
   welcome: Welcome | null = null;
+  private readonly logger: Logger;
 
   constructor(
     private readonly body: Body,
     private readonly reply: (message: AckMessage) => void,
-    private readonly logger: Logger = quietLogger,
-    private readonly display?: TextDisplay,
-    private readonly update?: (version: string) => void,
-    /** Media intents, with their id (a picture names the intent it answers); returns at once. */
-    private readonly media?: (id: string, intent: MediaIntent) => void,
-    /** `intent.listen` and `intent.sleep`, for the microphone's gate; returns at once. */
-    private readonly wake?: (intent: WakeIntent) => void,
-    /** `intent.wake_word`: the household's word to listen for; returns at once. */
-    private readonly wakeWord?: (setting: WakeSetting) => void,
-  ) {}
+    private readonly handlers: Handlers = {},
+  ) {
+    this.logger = handlers.logger ?? quietLogger;
+  }
 
   handle(raw: string): Outcome {
     let received: ReturnType<typeof parse>;
@@ -69,24 +84,31 @@ export class Dispatcher {
         this.call(() => this.body.identify?.());
         break;
       case "intent.text":
-        this.call(() => this.display?.(message.text, message.final));
+        this.call(() => this.handlers.display?.(message.text, message.final));
         break;
       case "intent.update":
-        this.call(() => this.update?.(message.version));
+        this.call(() => this.handlers.update?.(message.version));
         break;
       case "intent.media.open":
       case "intent.media.close":
       case "intent.media.snapshot":
-        this.call(() => this.media?.(received.id, message));
+        this.call(() => this.handlers.media?.(received.id, message));
         break;
       case "intent.listen":
       case "intent.sleep":
-        this.call(() => this.wake?.(message));
+        this.call(() => this.handlers.wake?.(message));
+        break;
+      case "intent.tool.call":
+        this.call(() => this.handlers.tool?.(message));
+        break;
+      case "intent.acknowledge":
+        this.call(() => this.body.acknowledge?.());
+        this.call(() => this.handlers.acknowledge?.());
         break;
       case "intent.wake_word":
         this.call(() => {
           const { type: _, ...setting } = message;
-          this.wakeWord?.(setting);
+          this.handlers.wakeWord?.(setting);
         });
         break;
     }

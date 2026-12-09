@@ -23,6 +23,8 @@ import {
   SPEECH_ACTIVITY,
   TEXT_DISPLAY,
   TEXT_INPUT,
+  TOOLS,
+  type Tool,
   UPDATE,
   type Updater,
   type WakeWord,
@@ -824,7 +826,7 @@ describe("waking", () => {
         voice,
         locale: "en",
         logger: { ...silent, warn: (line) => warnings.push(line) },
-        body: { waking: (state) => shown.push(state) },
+        body: { engaged: (uses) => shown.push([...uses].join("+") || "rest") },
         ...options,
       },
       core,
@@ -839,7 +841,7 @@ describe("waking", () => {
 
   it("is asleep once welcomed: only silence goes out, nothing woke it (W1)", async () => {
     const { voice, link, satellite, shown } = await linked();
-    expect(satellite.waking).toBe("asleep");
+    expect(satellite.engaged.has("voice")).toBe(false);
     expect([...(voice.hear(frame(9000)) ?? [])].every((sample) => sample === 0)).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(link.received.pending.some((m) => m.type === "observation.wake")).toBe(false);
@@ -851,8 +853,8 @@ describe("waking", () => {
     expect(satellite.wake()).toBe(true);
     expect(first(voice.hear(frame(1200)))).toBe(1200);
     expect(await link.nextOfType("observation.wake")).toMatchObject({ payload: { by: "manual" } });
-    expect(satellite.waking).toBe("awake");
-    expect(shown).toEqual(["awake"]);
+    expect(satellite.engaged.has("voice")).toBe(true);
+    expect(shown).toEqual(["voice"]);
     expect(satellite.wake()).toBe(true); // awake already: nothing more said
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(link.received.pending.some((m) => m.type === "observation.wake")).toBe(false);
@@ -897,14 +899,14 @@ describe("waking", () => {
 
   it("goes back to sleep on intent.sleep, whatever its reason, acknowledged (W4)", async () => {
     const { voice, link, satellite, shown } = await linked();
-    for (const payload of [{ reason: "answered" }, { reason: "a reason of a newer core" }]) {
+    for (const payload of [{ reason: "ended" }, { reason: "a reason of a newer core" }]) {
       satellite.wake();
       link.send(message("intent.sleep", payload, `s-${payload.reason}`));
       await acked(link, `s-${payload.reason}`);
-      expect(satellite.waking).toBe("asleep");
+      expect(satellite.engaged.has("voice")).toBe(false);
       expect(first(voice.hear(frame(1200)))).toBe(0);
     }
-    expect(shown).toEqual(["awake", "asleep", "awake", "asleep"]);
+    expect(shown).toEqual(["voice", "rest", "voice", "rest"]);
   });
 
   it("is cut off by a person: back to sleep, the core told (W4)", async () => {
@@ -920,28 +922,28 @@ describe("waking", () => {
     const { core, link, session, satellite } = await linked();
     satellite.wake();
     session?.drop();
-    await until(() => satellite.waking === "asleep");
+    await until(() => !satellite.engaged.has("voice"));
     await core.audio.next();
     await until(() => satellite.audioConnections === 2);
     satellite.wake();
     link.drop();
-    await until(() => satellite.waking === "asleep");
+    await until(() => !satellite.engaged.has("voice"));
   });
 
   it("listens when the core asks right after its voice played, and confirms it; never before (W5)", async () => {
     const { voice, link, session, satellite } = await linked();
     link.send(message("intent.listen", {}, "l-1"));
     await acked(link, "l-1");
-    expect(satellite.waking).toBe("asleep"); // it played nothing: the core cannot open its microphone
+    expect(satellite.engaged.has("voice")).toBe(false); // it played nothing: the core cannot open its microphone
     session?.speak();
     link.send(message("intent.listen", {}, "l-2"));
     expect(await link.nextOfType("observation.wake")).toMatchObject({ payload: { by: "listen" } });
-    expect(satellite.waking).toBe("awake");
+    expect(satellite.engaged.has("voice")).toBe(true);
     expect(first(voice.hear(frame(1200)))).toBe(1200);
     satellite.cancel(); // cut off: what the core said last no longer opens it
     link.send(message("intent.listen", {}, "l-3"));
     await acked(link, "l-3");
-    expect(satellite.waking).toBe("asleep");
+    expect(satellite.engaged.has("voice")).toBe(false);
   });
 
   it("reports when people speak while it sleeps, with a voice activity, sending no sound (W6)", async () => {
@@ -968,7 +970,7 @@ describe("waking", () => {
     await until(() => voice.gate !== null);
     voice.hear(frame(0)); // its microphone is heard before any link
     expect(satellite.wake()).toBe(false);
-    expect(satellite.waking).toBe("asleep");
+    expect(satellite.engaged.has("voice")).toBe(false);
     expect(warnings).toContain("Woken, but Nestor cannot be reached: back to sleep.");
     await until(() => speaker.samples > 16_000); // "I can't reach Nestor right now.", over a second
   });
@@ -1184,5 +1186,83 @@ describe("the household's wake word (W7)", () => {
     expect((await link.nextOfType("ack")).payload).toEqual({ of: "w-1" });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(link.received.pending.some((m) => m.type === "observation.wake_word")).toBe(false);
+  });
+});
+
+describe("its tools", () => {
+  const nod = (run: Tool["run"]): Tool => ({
+    name: "nod",
+    description: "Nod the robot's head once, as a yes.",
+    parameters: { type: "object", properties: { times: { type: "integer" } } },
+    risk: "write",
+    run,
+  });
+
+  it("are declared, run when the core calls one and answered, the device engaged meanwhile", async () => {
+    const engaged: string[][] = [];
+    let finish: (text: string) => void = () => {};
+    const tool = nod(() => new Promise<string>((resolve) => (finish = resolve)));
+    const { core } = await start([], { tools: [tool], body: { engaged: (uses) => engaged.push([...uses]) } });
+    const link = await greet(core, [TOOLS]);
+    const { manifest } = (link.hello as { payload: { manifest: { capabilities: unknown; tools: unknown } } }).payload;
+    expect(manifest.capabilities).toEqual([{ name: TOOLS }]);
+    expect(manifest.tools).toEqual([
+      { name: "nod", description: tool.description, parameters: tool.parameters, risk: "write" },
+    ]);
+    link.send(message("intent.tool.call", { call_id: "c-1", name: "nod", arguments: { times: 2 } }, "t-1"));
+    expect((await link.nextOfType("ack")).payload).toEqual({ of: "t-1" });
+    await until(() => engaged.length === 1);
+    finish("nodded twice");
+    expect((await link.nextOfType("observation.tool.result")).payload).toEqual({
+      call_id: "c-1",
+      output: "nodded twice",
+    });
+    expect(engaged).toEqual([["tool"], []]);
+  });
+
+  it("are not run when the household did not allow them", async () => {
+    const run = vi.fn(() => "nodded");
+    const { core } = await start([], { tools: [nod(run)] });
+    const link = await greet(core, []);
+    link.send(message("intent.tool.call", { call_id: "c-1", name: "nod", arguments: {} }, "t-1"));
+    expect((await link.nextOfType("ack")).payload).toEqual({ of: "t-1" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(run).not.toHaveBeenCalled();
+    expect(link.received.pending.some((m) => m.type === "observation.tool.result")).toBe(false);
+  });
+
+  it("are refused when declared without handlers", () => {
+    expect(
+      () =>
+        new Satellite({ core: "http://core", manifest: Manifest.of(DEVICE, TOOLS), tokens: new MemoryTokenStore() }),
+    ).toThrow(/tools/);
+  });
+});
+
+describe("an acknowledgement", () => {
+  it("goes to the body and plays the chime on a speaker the core may play on", async () => {
+    const speaker = new RecordingSpeaker();
+    const acknowledged = vi.fn();
+    const { voice, core } = await voiced({ speaker });
+    await start([], { voice, body: { acknowledge: acknowledged } }, core);
+    const link = await greet(core, [AUDIO_PLAYBACK]);
+    link.send(message("intent.acknowledge", {}, "a-1"));
+    expect((await link.nextOfType("ack")).payload).toEqual({ of: "a-1" });
+    expect(acknowledged).toHaveBeenCalledOnce();
+    await until(() => speaker.samples > 0);
+    const chime = speaker.audio();
+    expect(chime.length).toBeLessThan(16_000 * 0.5); // a short chime, not words
+    expect(chime.some((sample) => Math.abs(sample) > 1000)).toBe(true);
+  });
+
+  it("is silent where the core may not play", async () => {
+    const speaker = new RecordingSpeaker();
+    const { voice, core } = await voiced({ speaker });
+    await start([], { voice, body: { acknowledge: () => {} } }, core);
+    const link = await greet(core, [AUDIO_CAPTURE]);
+    link.send(message("intent.acknowledge", {}, "a-1"));
+    await link.nextOfType("ack");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(speaker.samples).toBe(0);
   });
 });

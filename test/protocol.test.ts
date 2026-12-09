@@ -10,6 +10,8 @@ import {
   ProtocolError,
   SDK_NAME,
   SDK_VERSION,
+  TOOLS,
+  type ToolSpec,
 } from "../src/index.js";
 
 const SALON = { id: "enceinte-salon", model: "raspberry-pi-4", room: "salon" };
@@ -59,6 +61,31 @@ describe("a manifest", () => {
     const many = Array.from({ length: 33 }, (_, i) => `family.feature_${i}`);
     expect(() => Manifest.of(SALON, ...many)).toThrow(/at most 32/);
     expect(() => new Manifest(SALON, [], { software: { name: "", version: "1" } })).toThrow(/software/);
+  });
+});
+
+describe("tools in a manifest", () => {
+  const nod: ToolSpec = { name: "nod", description: "Nod once.", parameters: { type: "object" }, risk: "write" };
+
+  it("are listed with the device.tools capability, and left out when there are none", () => {
+    const manifest = new Manifest(SALON, [TOOLS], { tools: [nod] });
+    expect(manifest.toJSON().tools).toEqual([nod]);
+    expect(manifest.withPairingMethods(["enrollment.input"]).toJSON().tools).toEqual([nod]);
+    expect("tools" in Manifest.of(SALON).toJSON()).toBe(false);
+  });
+
+  it.each([
+    [[nod], [], /device\.tools/],
+    [[nod, nod], [TOOLS], /twice/],
+    [[{ ...nod, name: "Nod" }], [TOOLS], /name/],
+    [[{ ...nod, name: `n${"o".repeat(48)}` }], [TOOLS], /name/],
+    [[{ ...nod, description: "" }], [TOOLS], /description/],
+    [[{ ...nod, description: "é".repeat(501) }], [TOOLS], /description/],
+    [[{ ...nod, parameters: { type: "string" } }], [TOOLS], /parameters/],
+    [[{ ...nod, risk: "delete" as never }], [TOOLS], /risk/],
+    [Array.from({ length: 21 }, (_, i) => ({ ...nod, name: `nod_${i}` })), [TOOLS], /at most 20/],
+  ])("are refused when the core would refuse them (%#)", (tools, capabilities, error) => {
+    expect(() => new Manifest(SALON, capabilities, { tools })).toThrow(error);
   });
 });
 

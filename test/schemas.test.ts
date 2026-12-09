@@ -13,12 +13,16 @@ import {
   Manifest,
   PAIRING_METHODS,
   PERSON_DETECTION,
+  RISKS,
+  TOOL_NAME,
+  TOOLS,
   wire,
 } from "../src/index.js";
 
 const COPY = new URL("../schemas/", import.meta.url);
 
 type Schema = Record<string, unknown> & { $id: string };
+type Json = Record<string, unknown>;
 
 function load(folder: URL): Record<string, Schema> {
   const names = readdirSync(folder).filter((n) => n.endsWith(".json"));
@@ -53,15 +57,19 @@ it("knows every value the core may send", () => {
   };
   expect(field("intent.behavior.json", "behavior")).toEqual({ enum: [...BEHAVIORS] });
   expect(field("intent.expression.json", "expression")).toEqual({ enum: [...EXPRESSIONS] });
-  const manifest = schemas["manifest.json"]?.properties as Record<string, { items: unknown }> | undefined;
+  const manifest = schemas["manifest.json"]?.properties as Record<string, { items: Json }> | undefined;
   expect(manifest?.pairing_methods?.items).toEqual({ enum: [...PAIRING_METHODS] });
   const error = schemas["pairing.error.json"]?.properties as Record<string, unknown> | undefined;
   expect(error?.error).toEqual({ enum: [...wire.PAIRING_ERRORS] });
   expect(error?.reason).toEqual({ enum: [...wire.REFUSAL_REASONS] });
   expect(field("update.status.json", "state")).toEqual({ enum: [...wire.UPDATE_STATES] });
   expect(field("observation.wake.json", "by")).toEqual({ enum: [...wire.WAKE_BY] });
-  expect(field("intent.sleep.json", "reason")).toEqual({ enum: [...wire.SLEEP_REASONS] });
   expect(field("observation.wake_word.json", "engine")).toEqual({ enum: [...wire.WAKE_ENGINES] });
+  const tools = (manifest?.tools?.items.properties ?? {}) as Json;
+  expect(tools.risk).toEqual({ enum: [...RISKS] });
+  expect(tools.name).toMatchObject({ pattern: TOOL_NAME.source });
+  expect(field("observation.tool.result.json", "output")).toMatchObject({ maxLength: wire.MAX_TOOL_OUTPUT });
+  expect(field("observation.tool.result.json", "error")).toMatchObject({ maxLength: wire.MAX_TOOL_ERROR });
   const model = field("intent.wake_word.json", "model") as { properties?: { format: unknown } };
   expect(model.properties?.format).toMatchObject({ pattern: wire.WAKE_MODEL_FORMAT.source });
   expect(field("intent.wake_word.json", "variants")).toMatchObject({ maxItems: wire.MAX_WAKE_VARIANTS });
@@ -72,6 +80,7 @@ it("knows every message type of the protocol", () => {
     "ack.json",
     "hello.json",
     "input.text.json",
+    "intent.acknowledge.json",
     "intent.beat.json",
     "intent.behavior.json",
     "intent.expression.json",
@@ -82,12 +91,14 @@ it("knows every message type of the protocol", () => {
     "intent.media.snapshot.json",
     "intent.sleep.json",
     "intent.text.json",
+    "intent.tool.call.json",
     "intent.update.json",
     "intent.wake_word.json",
     "manifest.json",
     "media.snapshot.json",
     "observation.person.detected.json",
     "observation.speech.activity.json",
+    "observation.tool.result.json",
     "observation.wake.cancelled.json",
     "observation.wake.json",
     "observation.wake_word.json",
@@ -111,6 +122,22 @@ describe("what the SDK sends follows the schema", () => {
         "nst1_token",
       ),
     ],
+    [
+      "hello with tools",
+      wire.hello(
+        new Manifest({ id: "a", model: "m", room: "r" }, [TOOLS], {
+          tools: [
+            {
+              name: "look_toward",
+              description: "Turn the robot's head toward a direction of the room.",
+              parameters: { type: "object", properties: { direction: { enum: ["left", "right"] } } },
+              risk: "write",
+            },
+          ],
+        }),
+        "nst1_token",
+      ),
+    ],
     ["input.text", wire.textInput("Allume la lumière du salon")],
     ["ack", wire.ack("intent-1")],
     ["observation.person.detected", wire.personDetected(2, 0.75)],
@@ -122,6 +149,10 @@ describe("what the SDK sends follows the schema", () => {
     ["observation.wake_word by keywords", wire.wakeWord("Nestor", "keywords", null)],
     ["observation.wake_word without an engine", wire.wakeWord("Nestor", "none", null)],
     ["observation.wake_word with a long error", wire.wakeWord("Nestor", "keywords", "é".repeat(600))],
+    ["observation.tool.result with its output", wire.toolResult("call-1", { output: "turned left" })],
+    ["observation.tool.result with nothing to say", wire.toolResult("call-1", { output: "" })],
+    ["observation.tool.result with a long output", wire.toolResult("call-1", { output: "é".repeat(9000) })],
+    ["observation.tool.result with its error", wire.toolResult("call-1", { error: "x".repeat(600) })],
     ["update.status current", wire.updateStatus("current")],
     ["update.status available", wire.updateStatus("available", "0.6.0")],
     ["update.status failed", wire.updateStatus("failed", "0.6.0")],
@@ -159,8 +190,15 @@ describe("what the schema allows the core to send, the SDK reads", () => {
     { type: "intent.media.close", id: "m-12", at, payload: { session: "s" } },
     { type: "intent.media.snapshot", id: "m-13", at, payload: {} },
     { type: "intent.listen", id: "m-14", at, payload: {} },
-    { type: "intent.sleep", id: "m-15", at, payload: { reason: "answered" } },
+    { type: "intent.sleep", id: "m-15", at, payload: { reason: "ended" } },
     { type: "intent.sleep", id: "m-16", at, payload: { reason: "no_speech" } },
+    { type: "intent.acknowledge", id: "m-19", at, payload: {} },
+    {
+      type: "intent.tool.call",
+      id: "m-20",
+      at,
+      payload: { call_id: "c-1", name: "look_toward", arguments: { direction: "left" } },
+    },
     {
       type: "welcome",
       id: "m-17",

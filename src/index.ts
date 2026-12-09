@@ -31,7 +31,8 @@ export {
   parsePairingUri,
   readEnrollment,
 } from "./codes.js";
-export { Dispatcher, type Outcome, type TextDisplay } from "./dispatch.js";
+export { Dispatcher, type Handlers, type Outcome, type TextDisplay } from "./dispatch.js";
+export { USES, type Use } from "./engaged.js";
 export { LOCALES, type Locale, type MessageArgs, type MessageId, Messages, negotiateLocale } from "./i18n.js";
 export {
   LINK_CLOSE,
@@ -69,6 +70,8 @@ export {
   IDENTIFY,
   type JsonValue,
   MAX_CAPABILITIES,
+  MAX_TOOL_DESCRIPTION,
+  MAX_TOOLS,
   Manifest,
   type ManifestJson,
   type ManifestOptions,
@@ -78,11 +81,16 @@ export {
   PERSON_DETECTION,
   PROTOCOL,
   ProtocolError,
+  RISKS,
+  type Risk,
   SOFTWARE,
   type Software,
   SPEECH_ACTIVITY,
   TEXT_DISPLAY,
   TEXT_INPUT,
+  TOOL_NAME,
+  TOOLS,
+  type ToolSpec,
   UPDATE,
   VIDEO_CAPTURE,
 } from "./protocol.js";
@@ -108,6 +116,7 @@ export {
   type StorageLike,
   type TokenStore,
 } from "./tokens.js";
+export { TOOL_TIMEOUT_MS, type Tool } from "./tools.js";
 export { UPDATE_TRIAL_MS, type Updater } from "./update.js";
 export { SDK_NAME, SDK_VERSION } from "./version.js";
 export {
@@ -117,7 +126,6 @@ export {
   type WakeModelFile,
   type WakeWord,
   type WakeWordRequest,
-  type Waking,
   wakeWords,
 } from "./wake.js";
 export * as wire from "./wire.js";

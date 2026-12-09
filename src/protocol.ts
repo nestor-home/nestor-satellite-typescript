@@ -30,8 +30,19 @@ export const TEXT_DISPLAY = "text.display";
 export const VIDEO_CAPTURE = "video.capture";
 /** The device shows that a session is open (a light, a screen). Declared by giving it `onMedia`. */
 export const MEDIA_INDICATOR = "media.indicator";
+/**
+ * The device offers tools of its own to the assistant, in the conversations held through it
+ * (`intent.tool.call`, `observation.tool.result`). Declared by giving the satellite `tools`.
+ */
+export const TOOLS = "device.tools";
 
 export const MAX_CAPABILITIES = 32;
+/** At most this many tools in a manifest. */
+export const MAX_TOOLS = 20;
+/** A tool's name: lowercase, digits and `_`, starting with a letter, 1 to 48 characters. */
+export const TOOL_NAME = /^[a-z][a-z0-9_]{0,47}$/;
+/** A tool's description, for the model: 1 to 500 characters. */
+export const MAX_TOOL_DESCRIPTION = 500;
 /** Characters of a software name or version. */
 export const MAX_SOFTWARE = 64;
 const SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -62,6 +73,10 @@ export type PairingMethod = (typeof PAIRING_METHODS)[number];
 /** The methods that bring an enrollment code to the device. */
 export const ENROLLMENT_METHODS = ["enrollment.input", "enrollment.provisioning", "enrollment.qr"] as const;
 export type EnrollmentMethod = (typeof ENROLLMENT_METHODS)[number];
+
+/** What a tool does to the world: only reads it, or changes it (the core may ask a person to confirm). */
+export const RISKS = ["read", "write"] as const;
+export type Risk = (typeof RISKS)[number];
 
 /** Something that does not follow `nestor.satellite/1`. */
 export class ProtocolError extends Error {
@@ -135,12 +150,48 @@ export interface Software {
 /** This SDK: the software a device declares unless its driver names its own. */
 export const SOFTWARE: Software = Object.freeze({ name: SDK_NAME, version: SDK_VERSION });
 
+/** A tool the device offers, as the manifest declares it. */
+export interface ToolSpec {
+  /** Matches `TOOL_NAME`; the core offers it to the model as `device_<name>`. */
+  readonly name: string;
+  /** What it does and when to use it, in English, for the model: 1 to 500 characters. */
+  readonly description: string;
+  /** Its arguments, as the JSON Schema of an object: `{"type": "object", "properties": …}`. */
+  readonly parameters: { readonly [key: string]: JsonValue };
+  readonly risk: Risk;
+}
+
+/** The tools declared, checked: names unique and well formed, descriptions bounded, parameters an object schema. */
+function checkTools(tools: readonly ToolSpec[]): readonly ToolSpec[] {
+  if (tools.length > MAX_TOOLS) throw new ProtocolError(`at most ${MAX_TOOLS} tools`);
+  if (new Set(tools.map((tool) => tool.name)).size !== tools.length)
+    throw new ProtocolError("a tool is declared twice");
+  return Object.freeze(
+    tools.map(({ name, description, parameters, risk }) => {
+      if (typeof name !== "string" || !TOOL_NAME.test(name)) {
+        throw new ProtocolError(`tool name ${JSON.stringify(name)} must match ${TOOL_NAME.source}`);
+      }
+      const length = typeof description === "string" ? [...description].length : 0;
+      if (length === 0 || length > MAX_TOOL_DESCRIPTION) {
+        throw new ProtocolError(`tool ${name}: a description holds 1 to ${MAX_TOOL_DESCRIPTION} characters`);
+      }
+      if (typeof parameters !== "object" || parameters === null || parameters.type !== "object") {
+        throw new ProtocolError(`tool ${name}: parameters is the JSON Schema of an object ({"type": "object", …})`);
+      }
+      if (!RISKS.includes(risk)) throw new ProtocolError(`tool ${name}: risk is one of ${RISKS.join(", ")}`);
+      return Object.freeze({ name, description, parameters, risk });
+    }),
+  );
+}
+
 export interface ManifestJson {
   readonly protocol: typeof PROTOCOL;
   readonly device: { readonly id: string; readonly model: string; readonly room: string; readonly brand?: string };
   readonly capabilities: readonly { readonly name: string; readonly [param: string]: JsonValue }[];
   readonly pairing_methods: readonly PairingMethod[];
   readonly software: Software;
+  /** Absent when the device offers none. */
+  readonly tools?: readonly ToolSpec[];
 }
 
 export interface ManifestOptions {
@@ -151,6 +202,8 @@ export interface ManifestOptions {
    * what its driver provides.
    */
   readonly pairingMethods?: readonly PairingMethod[];
+  /** The tools it offers (`device.tools`); none by default. A `Satellite` sets them from its `tools`. */
+  readonly tools?: readonly ToolSpec[];
 }
 
 /** What a device says about itself when it pairs and when it connects. */
@@ -159,13 +212,14 @@ export class Manifest {
   readonly capabilities: readonly Capability[];
   readonly software: Software;
   readonly pairingMethods: readonly PairingMethod[];
+  readonly tools: readonly ToolSpec[];
 
   constructor(
     device: Device | DeviceInit,
     capabilities: readonly (Capability | string)[] = [],
     options: ManifestOptions = {},
   ) {
-    const { software = SOFTWARE, pairingMethods = ["enrollment.provisioning"] } = options;
+    const { software = SOFTWARE, pairingMethods = ["enrollment.provisioning"], tools = [] } = options;
     this.device = device instanceof Device ? device : new Device(device);
     this.capabilities = Object.freeze(capabilities.map((c) => (typeof c === "string" ? capability(c) : c)));
     if (this.capabilities.length > MAX_CAPABILITIES) {
@@ -191,6 +245,8 @@ export class Manifest {
       }
     }
     this.pairingMethods = Object.freeze([...pairingMethods]);
+    this.tools = checkTools(tools);
+    if (this.tools.length > 0 && !this.has(TOOLS)) throw new ProtocolError(`tools are declared with ${TOOLS}`);
   }
 
   static of(device: Device | DeviceInit, ...names: string[]): Manifest {
@@ -199,7 +255,11 @@ export class Manifest {
 
   /** The same manifest with other pairing methods. */
   withPairingMethods(methods: readonly PairingMethod[]): Manifest {
-    return new Manifest(this.device, this.capabilities, { software: this.software, pairingMethods: methods });
+    return new Manifest(this.device, this.capabilities, {
+      software: this.software,
+      pairingMethods: methods,
+      tools: this.tools,
+    });
   }
 
   /** The declared capability names. */
@@ -219,6 +279,7 @@ export class Manifest {
       capabilities: this.capabilities.map((c) => ({ name: c.name, ...c.params })),
       pairing_methods: [...this.pairingMethods],
       software: { name: this.software.name, version: this.software.version },
+      ...(this.tools.length === 0 ? {} : { tools: this.tools.map((tool) => ({ ...tool })) }),
     };
   }
 }

@@ -24,6 +24,7 @@
 
 import type { Peer, PeerEvents, SessionDescription, Voice, VoiceHold } from "./audio.js";
 import { callBody } from "./body.js";
+import type { Engagement, Use } from "./engaged.js";
 import type { Messages } from "./i18n.js";
 import { describe, type Logger } from "./log.js";
 import { AUDIO_CAPTURE, AUDIO_PLAYBACK, VIDEO_CAPTURE } from "./protocol.js";
@@ -94,6 +95,8 @@ export interface MediaSetup {
   /** Between the microphone and the core, which hands the microphone whole to a call. */
   readonly gate: WakeGate | null;
   readonly onMedia: MediaIndicator | undefined;
+  /** What occupies the device: a `call`, a `live` view, a `snapshot` being taken. */
+  readonly engagement: Engagement;
   readonly messages: Messages;
   readonly logger: Logger;
 }
@@ -157,6 +160,8 @@ export class MediaSessions {
       stop.abort();
     }, intent.maxS * 1000); // from the moment it was asked, by the device's own clock
     if (intent.audio) this.calling = true;
+    const uses: Use[] = [...(intent.audio ? ["call" as const] : []), ...(intent.video ? ["live" as const] : [])];
+    this.setup.engagement.begin(...uses);
     this.live.set(intent.session, stop);
     this.indicate(); // before anything is offered (M3)
     this.track(
@@ -170,6 +175,7 @@ export class MediaSessions {
           clearTimeout(timer);
           if (timedOut) this.setup.logger.info(this.setup.messages.format("media-timed-out", { seconds: intent.maxS }));
           this.live.delete(intent.session);
+          this.setup.engagement.end(...uses);
           if (intent.audio) {
             this.calling = false;
             this.setup.voiceHold.start(); // offered again after the call (M5)
@@ -231,6 +237,7 @@ export class MediaSessions {
       return;
     }
     this.pictures += 1;
+    this.setup.engagement.begin("snapshot");
     this.indicate();
     const take = async () => {
       await camera.acquire();
@@ -249,6 +256,7 @@ export class MediaSessions {
         })
         .finally(() => {
           this.pictures -= 1;
+          this.setup.engagement.end("snapshot");
           this.indicate();
         }),
     );

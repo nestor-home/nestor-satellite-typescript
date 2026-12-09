@@ -219,6 +219,22 @@ describe("media sessions", () => {
     ]);
   });
 
+  it("engage the device while a person watches, calls or takes a picture, and free it after", async () => {
+    const engaged: string[][] = [];
+    const running = await start({ body: { engaged: (uses) => engaged.push([...uses]) } });
+    const { core } = running;
+    const link = await welcomed(running, EVERYTHING);
+    core.opened.add("watch");
+    open(link, "watch", { video: true, audio: true });
+    await core.media.next();
+    link.send(message("intent.media.close", { session: "watch" }));
+    await until(() => engaged.length === 2);
+    link.send(message("intent.media.snapshot", {}));
+    await link.nextOfType("media.snapshot");
+    await until(() => engaged.length === 4);
+    expect(engaged).toEqual([["call", "live"], [], ["snapshot"], []]);
+  });
+
   it("hang up the voice with the assistant for a call, and offer it again after (M5)", async () => {
     const running = await start({ camera: undefined });
     const { core, voice } = running;
@@ -249,7 +265,7 @@ describe("media sessions", () => {
     core.opened.add("call");
     open(link, "call", { video: false, audio: true });
     await core.media.next();
-    expect(satellite.waking).toBe("asleep");
+    expect([...satellite.engaged]).toEqual(["call"]); // asleep for the assistant
     expect(voice.hear(new Int16Array(320).fill(1200))?.[0]).toBe(1200); // the person who called hears the room
     expect(satellite.wake()).toBe(false);
     expect(running.warnings).toContain("Not woken: a call has the microphone.");
