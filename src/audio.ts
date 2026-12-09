@@ -113,12 +113,17 @@ export class VoiceHold {
 /** The sentences the bundled voice says whole, each from one recorded clip. */
 export type RecordedSentence = "core-unreachable-speech";
 
-/** What says something aloud by itself, from recorded clips (`BundledVoice`): the next one cuts the one being said. */
+/**
+ * What says something aloud by itself, from recorded clips (`BundledVoice`), or chimes: the next one cuts the one
+ * being played.
+ */
 export interface RecordedVoice {
   /** Say a device code. */
   sayCode(code: string): void;
   /** Say one of the recorded sentences. */
   say(sentence: RecordedSentence): void;
+  /** Play the short chime that says a quick action succeeded (`intent.acknowledge`). */
+  chime(): void;
   /** Whether something is being said. */
   readonly speaking: boolean;
   stop(): void;

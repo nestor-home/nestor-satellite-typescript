@@ -1,7 +1,7 @@
 /**
  * What the SDK says aloud by itself, offline, from short recorded clips played one after another
  * through the device's speaker: the device code (`device_code.speech`), and the sentences of
- * `RecordedSentence` (Nestor cannot be reached), each from one clip.
+ * `RecordedSentence` (Nestor cannot be reached), each from one clip, and the chime of `intent.acknowledge`.
  *
  * The code's sentence is the catalogue's `device-code-speech`. Formatted with a placeholder for the digits,
  * it splits into pieces of text and digit slots; each piece of text, and each digit, has a clip in
@@ -30,15 +30,18 @@ export interface Speaker {
   flush?(): void;
 }
 
-/** `voice/index.json`: the clips of each language, by the text they say, and the pauses. */
+/** `voice/index.json`: the clips of each language, by the text they say, the pauses, and the sounds without words. */
 export interface VoiceIndex {
   readonly sample_rate: number;
   readonly pauses_ms: { readonly after_text: number; readonly between_digits: number; readonly after_digits: number };
   readonly languages: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  readonly sounds: { readonly acknowledge: string };
 }
 
 /** A clip of the index (a digit, or a piece of the sentence), or silence. */
 export type Step = { readonly clip: string } | { readonly pauseMs: number };
+/** What the voice plays: steps, or a sound without words. */
+type Played = Step | { readonly sound: keyof VoiceIndex["sounds"] };
 
 const MESSAGE = "device-code-speech";
 /** Where the digits go, when the sentence is cut into clips. */
@@ -176,7 +179,12 @@ export class BundledVoice implements RecordedVoice {
     this.speak((index) => [{ clip: clipKey(voiceMessages(this.messages, index).format(sentence)) }]);
   }
 
-  private speak(steps: (index: VoiceIndex) => Step[]): void {
+  /** Play the acknowledgement's chime, instead of what is being said. */
+  chime(): void {
+    this.speak(() => [{ sound: "acknowledge" }]);
+  }
+
+  private speak(steps: (index: VoiceIndex) => Played[]): void {
     this.stop();
     const stop = new AbortController();
     const done = this.play(steps, stop.signal).then(
@@ -206,13 +214,14 @@ export class BundledVoice implements RecordedVoice {
     await this.current?.done;
   }
 
-  private async play(said: (index: VoiceIndex) => Step[], signal: AbortSignal): Promise<void> {
+  private async play(said: (index: VoiceIndex) => Played[], signal: AbortSignal): Promise<void> {
     const index = await this.loadIndex();
     const clips = index.languages[voiceMessages(this.messages, index).locale] ?? {};
     const rate = this.speaker.sampleRate;
     const steps = await Promise.all(
       said(index).map((step) => {
         if ("pauseMs" in step) return new Int16Array(Math.round((rate * step.pauseMs) / 1000));
+        if ("sound" in step) return this.clip(index.sounds[step.sound]);
         const path = clips[step.clip];
         if (path === undefined) throw new Error(`no clip says ${JSON.stringify(step.clip)}`);
         return this.clip(path);
