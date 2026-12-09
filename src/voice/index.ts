@@ -33,6 +33,7 @@ export {
 export type {
   AudioBridge,
   PeerMedia,
+  W3cIceServer,
   W3cPeerConnection,
   W3cPeerConnectionConstructor,
   W3cTrack,

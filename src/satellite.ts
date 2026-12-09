@@ -24,6 +24,9 @@
  * The voice is offered only when the welcome says the core talks with the device (`voice`); without,
  * its microphone and speaker only serve calls.
  *
+ * Every new WebRTC connection (the voice, a session) reaches the core through exactly the ICE servers the core gave
+ * last, credentials included: `welcome.ice`, then each `intent.ice` (R1). An established connection keeps its own.
+ *
  * A voice with a microphone is heard for the satellite's whole life, on the device: it goes to the
  * core only while the device is awake (`./wake.ts`, rules W1 to W6), from its `wakeWord` or `wake()`
  * (a button, a touch) until the core puts it to sleep, or `cancel()`; otherwise silence. Woken while
@@ -97,6 +100,7 @@ import { type VoiceActivity, WakeGate, type WakeModelFile, type WakeWord } from 
 import {
   DEFAULT_WAKE_SENSITIVITY,
   hello,
+  type IceServer,
   type MediaIntent,
   parseAnswer,
   personDetected,
@@ -379,6 +383,8 @@ export class Satellite {
   private wakeWords: Promise<void> = Promise.resolve();
   /** What the engine listens for now, and how; `null` before the first word. */
   private listening: Listening | null = null;
+  /** The ICE servers the core gave last, for the next connection (R1). */
+  private ice: readonly IceServer[] = [];
 
   constructor(options: SatelliteOptions) {
     this.options = options;
@@ -736,6 +742,9 @@ export class Satellite {
       media,
       ...(gate === null ? {} : { wake: gate.handle.bind(gate) }),
       wakeWord: (setting) => this.applyWakeWord(setting, token),
+      ice: (servers) => {
+        this.ice = servers;
+      },
       tool: (intent) => {
         const allowed = this.allows(TOOLS);
         void Promise.resolve().then(() => this.tools.call(intent, send, link.signal, allowed)); // after the ack
@@ -757,6 +766,7 @@ export class Satellite {
       }
       if (dispatcher.handle(event.data) !== "welcomed") return;
       this.welcome = dispatcher.welcome;
+      this.ice = this.welcome?.ice ?? [];
       if (welcomed) return;
       welcomed = true;
       this.sender = send;
@@ -787,6 +797,7 @@ export class Satellite {
               voice,
               offer: (session, offer, stop) => this.offerMedia(session, offer, token, stop),
               send,
+              ice: () => this.ice,
               voiceHold: hold,
               gate,
               onMedia,
@@ -935,10 +946,13 @@ export class Satellite {
       try {
         await voice.open(needs);
         stop.throwIfAborted();
-        peer = await voice.createPeer({
-          onClosed: (reason) => finish(reason),
-          onAudio: () => this.call(() => this.body.heartbeat?.()),
-        });
+        peer = await voice.createPeer(
+          {
+            onClosed: (reason) => finish(reason),
+            onAudio: () => this.call(() => this.body.heartbeat?.()),
+          },
+          this.ice,
+        );
         await peer.accept(await this.offerAudio(await peer.offer(), token, stop));
         this.audioConnections += 1;
         backoff.reset();

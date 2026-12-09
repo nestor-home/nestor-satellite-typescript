@@ -2,6 +2,7 @@
 
 import type {
   Gate,
+  IceServer,
   Logger,
   MediaNeeds,
   Messages,
@@ -44,6 +45,8 @@ export class FakePeer implements Peer {
 
   constructor(
     readonly events: PeerEvents,
+    /** The ICE servers it was created with. */
+    readonly ice: readonly IceServer[],
     readonly voice: FakeVoice | null = null,
   ) {}
 
@@ -152,8 +155,8 @@ export class FakeVoice implements Voice, Answerer<AudioSession> {
     this.level = level;
   }
 
-  createPeer(events: PeerEvents): Peer {
-    const peer = new FakePeer(events, this);
+  createPeer(events: PeerEvents, ice: readonly IceServer[]): Peer {
+    const peer = new FakePeer(events, ice, this);
     this.peers.push(peer);
     return peer;
   }

@@ -236,6 +236,31 @@ describe("media sessions", () => {
     expect(engaged).toEqual([["call", "live"], [], ["snapshot"], []]);
   });
 
+  it("connect, like the voice, through exactly the ICE servers the core gave last, credentials included (R1)", async () => {
+    const running = await start();
+    const { core, voice } = running;
+    const stun = { urls: ["stun:turn.example.org:3478"] };
+    const first = { urls: ["turn:turn.example.org:3478"], username: "1760000000:entree", credential: "Zmlyc3Q=" };
+    const fresh = { urls: ["turns:turn.example.org:5349"], username: "1760043200:entree", credential: "ZnJlc2g=" };
+    const link = await core.links.next();
+    link.welcome(EVERYTHING, "entree", true, { ice: [stun, first] });
+    const talking = await core.audio.next();
+    expect(talking.peer.ice).toEqual([stun, first]);
+    link.send(message("intent.ice", { servers: [fresh] }, "ice-1"));
+    expect((await link.nextOfType("ack")).payload).toEqual({ of: "ice-1" });
+    core.opened.add("watch");
+    open(link, "watch", { video: true, audio: false });
+    const watching = peerOf(running, (await core.media.next()).sdp);
+    expect(watching.ice).toEqual([fresh]);
+    expect(talking.peer.closed).toBe(false); // an established connection is not renegotiated
+    expect(core.offers).toHaveLength(1);
+    link.close(1001);
+    await until(() => talking.peer.closed);
+    (await core.links.next()).welcome(EVERYTHING); // a core with no ICE servers: none at all, not the last link's
+    expect((await core.audio.next()).peer.ice).toEqual([]);
+    expect(voice.peers).toHaveLength(2);
+  });
+
   it("hang up the voice with the assistant for a call, and offer it again after (M5)", async () => {
     const running = await start({ camera: undefined });
     const { core, voice } = running;

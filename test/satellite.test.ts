@@ -1051,7 +1051,7 @@ describe("the household's wake word (W7)", () => {
       core,
     );
     const link = await core.links.next();
-    link.welcome([AUDIO_CAPTURE, AUDIO_PLAYBACK], "salon", true, wake);
+    link.welcome([AUDIO_CAPTURE, AUDIO_PLAYBACK], "salon", true, { wake });
     return { ...run, voice, link, warnings };
   }
 
@@ -1082,7 +1082,7 @@ describe("the household's wake word (W7)", () => {
     expect(await said(link)).toEqual({ word: "Nestor", engine: "keywords" });
     link.close(1001);
     const again = await core.links.next();
-    again.welcome([AUDIO_CAPTURE, AUDIO_PLAYBACK], "salon", true, setting());
+    again.welcome([AUDIO_CAPTURE, AUDIO_PLAYBACK], "salon", true, { wake: setting() });
     expect(await said(again)).toEqual({ word: "Nestor", engine: "keywords" });
     // The same setting is not loaded again.
     expect(engine.asked).toEqual([own, { word: "Nestor", variants: [], sensitivity: 0.5 }]);
@@ -1144,7 +1144,7 @@ describe("the household's wake word (W7)", () => {
     const relink = async (core: FakeCore<AudioSession>, link: CoreLink, wake: Record<string, unknown>) => {
       link.close(1001);
       const again = await core.links.next();
-      again.welcome([AUDIO_CAPTURE, AUDIO_PLAYBACK], "salon", true, wake);
+      again.welcome([AUDIO_CAPTURE, AUDIO_PLAYBACK], "salon", true, { wake });
       return said(again);
     };
     const missing = setting({ model: described("0".repeat(64)) });
@@ -1197,7 +1197,7 @@ describe("the household's wake word (W7)", () => {
     const core = await FakeCore.start<AudioSession>();
     await start([], { voice: new FakeVoice({ capture: false }) }, core);
     const link = await core.links.next();
-    link.welcome([AUDIO_PLAYBACK], "salon", true, setting());
+    link.welcome([AUDIO_PLAYBACK], "salon", true, { wake: setting() });
     link.send(message("intent.wake_word", setting(), "w-1"));
     expect((await link.nextOfType("ack")).payload).toEqual({ of: "w-1" });
     await new Promise((resolve) => setTimeout(resolve, 50));

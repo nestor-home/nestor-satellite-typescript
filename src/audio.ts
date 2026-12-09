@@ -8,7 +8,7 @@
  * - tests plug a fake that plays the core.
  *
  * One `Peer` is one audio connection to the core: an audio track each way, nothing else (messages
- * travel on the link).
+ * travel on the link). It reaches the core through exactly the ICE servers the core gave last (R1).
  *
  * The microphone is heard for the satellite's whole life (`listen`), on the device only: every frame
  * goes through the SDK's `Gate` (`./wake.ts`, rules W1 to W6), and what the gate returns is what the
@@ -17,6 +17,7 @@
 
 import type { Messages } from "./i18n.js";
 import type { Logger } from "./log.js";
+import type { IceServer } from "./wire.js";
 
 export interface SessionDescription {
   readonly sdp: string;
@@ -73,8 +74,11 @@ export interface Voice {
   listen(gate: Gate, signal: AbortSignal): Promise<void>;
   /** Open the speaker for one connection, and send what the gate passes when `capture` is allowed. */
   open(needs: MediaNeeds): Promise<void>;
-  /** One audio connection, on the devices `open` opened; `events` say how it goes. */
-  createPeer(events: PeerEvents): Peer | Promise<Peer>;
+  /**
+   * One audio connection, on the devices `open` opened; `events` say how it goes. It uses exactly the ICE servers
+   * `ice`, the ones the core gave last (R1), credentials included.
+   */
+  createPeer(events: PeerEvents, ice: readonly IceServer[]): Peer | Promise<Peer>;
   /** Release what `open` opened; called after each connection, and when the satellite stops. */
   close(): Promise<void>;
   /**

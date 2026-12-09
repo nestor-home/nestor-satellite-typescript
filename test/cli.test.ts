@@ -27,7 +27,6 @@ describe("nestor-satellite run", () => {
       model: "node-satellite",
       input: DEFAULT_INPUT,
       output: DEFAULT_OUTPUT,
-      ice: [],
       enrollment: undefined,
       locale: [],
       verbose: false,
@@ -35,18 +34,14 @@ describe("nestor-satellite run", () => {
     expect(args).toHaveProperty("tokenFile", `~/.config/nestor-satellite/${defaultId()}.json`);
   });
 
-  it("takes the device, audio commands and ICE servers it is given", () => {
+  it("takes the device and the audio commands it is given", () => {
     const argv = ["run", "--core", "http://c", "--room", "cuisine", "--id", "radio", "--brand", "acme"];
-    const args = parse(
-      [...argv, "--input", "none", "--output", "aplay -", "--ice", "stun:a", "--ice", "stun:b", "-v"],
-      NO_ENV,
-    );
+    const args = parse([...argv, "--input", "none", "--output", "aplay -", "-v"], NO_ENV);
     expect(args).toMatchObject({
       id: "radio",
       brand: "acme",
       input: "none",
       output: "aplay -",
-      ice: ["stun:a", "stun:b"],
     });
     expect(args).toHaveProperty("tokenFile", "~/.config/nestor-satellite/radio.json");
   });
@@ -56,6 +51,8 @@ describe("nestor-satellite run", () => {
     expect(() => parse(["run", "--room", "salon"], NO_ENV)).toThrow(/--core is required/);
     expect(() => parse(["start", "--core", "http://c", "--room", "salon"], NO_ENV)).toThrow(UsageError);
     expect(() => parse(["run", "--colour", "blue"], NO_ENV)).toThrow();
+    // Only the core says how to reach it (R1).
+    expect(() => parse(["run", "--core", "http://c", "--room", "salon", "--ice", "stun:a"], NO_ENV)).toThrow();
   });
 
   it("derives a valid device id from the host name", () => {
