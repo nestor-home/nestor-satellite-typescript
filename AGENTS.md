@@ -87,7 +87,7 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
    scenario; the enrollment scenarios set `NESTOR_PAIRING_URI`, which `scripts/browser-satellite.mjs` passes to the page as `?pairing_uri=`.
    A change to the link, pairing, text, audio or media is done when it passes. The standard it checks:
    https://nestorhome.dev/docs/satellites/protocol/ (rules N1, P1-P8, I1-I3, L1-L5, T1-T4, U1-U3, A1-A4,
-   M1-M7, W1-W7). The microphone checks need sound once the device listens: the CLI runs with a
+   M1-M7, W1-W7, R1). The microphone checks need sound once the device listens: the CLI runs with a
    humming recorder (`test/conformance/hum.mjs`), Chromium with its fake microphone.
    See [Conformance](#conformance).
 5. **The network loop never waits for the device.** `Body` methods return at once; a failing body is
@@ -154,6 +154,11 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     it plays (`Voice.setVolume`: the sink in Node, the `<audio>` element and the bundled voice's samples in a
     browser), kept as `volume` in the store's JSON (left out at 100), read and set by the app (`setVolume`). The
     names, texts and limits are the same in the Python and Rust SDKs: change them in all three or none.
+14. **Only the core says how to reach it (R1).** Every new peer, the voice's or a session's, is created with exactly
+    the ICE servers of the last `welcome.ice` or `intent.ice` (`Voice.createPeer` and `Camera.createPeer` take them;
+    `W3cPeer` hands the TURN credentials to `RTCPeerConnection`); an established peer is not renegotiated. No driver
+    option and no CLI flag sets ICE servers. `schemas/` holds `intent.ice` and `welcome.ice` copied by hand until
+    the core's release that has them.
 
 ## Conformance
 
