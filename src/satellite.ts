@@ -48,6 +48,7 @@
  * the core opens on the link (`./media.ts`, rules M1 to M6).
  */
 
+import { deepCompareStrict } from "@cfworker/json-schema";
 import {
   type MediaNeeds,
   type Peer,
@@ -274,7 +275,14 @@ export type Provided = Pick<
  */
 export function providedCapabilities(manifest: Manifest, given: Provided = {}): Manifest {
   const { text = {}, voice, tools = [] } = given;
-  if (manifest.tools.length > 0) throw new ProtocolError("give the satellite its tools, with their handlers");
+  for (const declared of manifest.tools) {
+    const handled = tools.find((tool) => tool.name === declared.name);
+    if (handled === undefined) throw new ProtocolError(`the tool ${declared.name} is declared: it needs a handler`);
+    const { name, description, parameters, risk } = handled;
+    if (!deepCompareStrict({ name, description, parameters, risk }, { ...declared })) {
+      throw new ProtocolError(`the tool ${declared.name} is declared otherwise than the one given`);
+    }
+  }
   const listeners = [
     ["a wake word", given.wakeWord],
     ["a vad", given.vad],
@@ -346,8 +354,8 @@ export class Satellite {
   private readonly recorded: RecordedVoice | undefined;
   /** What occupies the device, told to the body. */
   private readonly engagement: Engagement;
-  /** The device's tools, if it offers some. */
-  private readonly tools: DeviceTools | null;
+  /** The device's tools; it answers calls even when it offers none. */
+  private readonly tools: DeviceTools;
   /** Sends on the welcomed link; `null` while there is none. */
   private sender: ((message: SatelliteMessage) => boolean) | null = null;
   private running = false;
@@ -371,10 +379,12 @@ export class Satellite {
     this.recorded = options.voice?.playback ? options.voice.recorded?.(this.messages, this.logger) : undefined;
     this.engagement = new Engagement((uses) => this.call(() => this.body.engaged?.(uses)));
     const { engagement } = this;
-    this.tools =
-      manifest.tools.length === 0
-        ? null
-        : new DeviceTools({ tools: options.tools ?? [], engagement, messages: this.messages, logger: this.logger });
+    this.tools = new DeviceTools({
+      tools: options.tools ?? [],
+      engagement,
+      messages: this.messages,
+      logger: this.logger,
+    });
     this.gate = options.voice?.capture
       ? new WakeGate({
           word: options.wakeWord,
@@ -675,7 +685,6 @@ export class Satellite {
     };
     const media = (id: string, intent: MediaIntent) => void sessions.then((live) => live?.handle(id, intent));
     const gate = this.gate;
-    const tools = this.tools;
     const dispatcher = new Dispatcher(this.body, send, {
       logger: this.logger,
       display: this.options.text?.display,
@@ -684,11 +693,13 @@ export class Satellite {
       ...(gate === null ? {} : { wake: gate.handle.bind(gate) }),
       wakeWord: (setting) => this.applyWakeWord(setting, token),
       tool: (intent) => {
-        if (tools !== null && this.allows(TOOLS)) tools.call(intent, send, link.signal);
-        else this.logger.warn(`ignoring a call to the tool ${intent.name}: ${TOOLS} is not declared and allowed`);
+        const allowed = this.allows(TOOLS);
+        void Promise.resolve().then(() => this.tools.call(intent, send, link.signal, allowed)); // after the ack
       },
       acknowledge: () => {
-        if (this.allows(AUDIO_PLAYBACK) && this.recorded?.speaking === false) this.recorded.chime();
+        // Never over the recorded voice, nor into a call: the chime cuts and garbles nothing.
+        const free = this.recorded?.speaking === false && !this.engagement.uses.has("call");
+        if (free && this.allows(AUDIO_PLAYBACK)) this.recorded?.chime();
       },
     });
     socket.onopen = () => {

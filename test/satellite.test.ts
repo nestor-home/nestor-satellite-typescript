@@ -17,6 +17,7 @@ import {
   PERSON_DETECTION,
   ProtocolError,
   pairingMethods,
+  providedCapabilities,
   type QrScanner,
   Satellite,
   type SatelliteOptions,
@@ -1229,15 +1230,30 @@ describe("its tools", () => {
     expect(engaged).toEqual([["tool"], []]);
   });
 
-  it("are not run when the household did not allow them", async () => {
+  it("are not run when the household did not allow them, the call answered all the same", async () => {
     const run = vi.fn(() => "nodded");
     const { core } = await start([], { tools: [nod(run)] });
     const link = await greet(core, []);
     link.send(message("intent.tool.call", { call_id: "c-1", name: "nod", arguments: {} }, "t-1"));
     expect((await link.nextOfType("ack")).payload).toEqual({ of: "t-1" });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect((await link.nextOfType("observation.tool.result")).payload).toEqual({
+      call_id: "c-1",
+      error: "this device's tools are not allowed",
+    });
     expect(run).not.toHaveBeenCalled();
-    expect(link.received.pending.some((m) => m.type === "observation.tool.result")).toBe(false);
+  });
+
+  it("are taken from a manifest that already declares them, each declared one needing its handler", () => {
+    const tool = nod(() => "nodded");
+    const manifest = providedCapabilities(Manifest.of(DEVICE), { tools: [tool] });
+    expect(providedCapabilities(manifest, { tools: [tool] }).toJSON()).toEqual(manifest.toJSON());
+    expect(
+      () => new Satellite({ core: "http://core", manifest, tokens: new MemoryTokenStore(), tools: [tool] }),
+    ).not.toThrow();
+    expect(() => providedCapabilities(manifest, {})).toThrow("the tool nod is declared: it needs a handler");
+    expect(() => providedCapabilities(manifest, { tools: [{ ...tool, risk: "read" }] })).toThrow(
+      "the tool nod is declared otherwise than the one given",
+    );
   });
 
   it("are refused when declared without handlers", () => {
