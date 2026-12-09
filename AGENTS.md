@@ -28,6 +28,7 @@ src/              the core: runs anywhere, imports no platform API and no WebRTC
 ├── body.ts       Body: what a driver implements to carry out intents, engaged (Use) and acknowledge
 ├── engaged.ts    Engagement: what occupies the device (voice, call, live, snapshot, tool), told as one set
 ├── tools.ts      Tool and DeviceTools: the device's own tools, each call checked, timed out and answered
+├── metaschema.ts The JSON Schema 2020-12 meta-schema (BSD-3-Clause), that every tool's schema is checked against
 ├── pairing.ts    Pairing: enrollment code or device code, enroll while pending, refusals (kept hashed), 429 (fetch)
 ├── i18n.ts       Messages: every sentence for people, through Fluent; locales.ts holds en and fr
 ├── tokens.ts     TokenStore (token and refused codes' hashes), MemoryTokenStore, LocalStorageTokenStore
@@ -135,13 +136,19 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     voice activity detector runs in both without a heavy runtime (Silero through onnxruntime weighs tens of
     MB). Drivers plug their own `WakeWord` and `VoiceActivity`.
 13. **The device's tools and what occupies it are the SDK's** (`tools.ts`, `engaged.ts`): every
-    `intent.tool.call` allowed is answered once by `observation.tool.result` (output cut to 8,000
-    characters, error to 500), its arguments checked against the tool's schema first, the handler stopped
-    after `TOOL_TIMEOUT_MS` (9 s, before the core's 10 s) or when the link ends (nothing sent then).
-    `Body.engaged` hears the whole set of uses (`voice`, `call`, `live`, `snapshot`, `tool`) only when it
-    changes; the SDK counts them, a driver never declares them. `intent.acknowledge` goes to the body and,
-    with `audio.playback` allowed, plays the bundled chime. The names and limits are the same in the
-    Python and Rust SDKs: change them in all three or none.
+    `intent.tool.call` is answered exactly once by `observation.tool.result` (output cut to 8,000
+    characters, error to 500), whatever happens: each tool's schema checked against the JSON Schema
+    meta-schema when the satellite is built (`metaschema.ts`, a copy of the published one), the arguments
+    against the schema before the handler runs (a schema that cannot be checked is an `error` too), a
+    call while `device.tools` is not allowed refused with an `error`, the handler stopped after
+    `TOOL_TIMEOUT_MS` (9 s, before the core's 10 s; the error is sent then, but `tool` stays engaged until
+    the handler really ends) or when the link ends (nothing sent then). `Body.engaged` hears the whole set
+    of uses (`voice`, `call`, `live`, `snapshot`, `tool`) only when it changes; the SDK counts them, a
+    driver never declares them. `intent.acknowledge` goes to the body and, with `audio.playback` allowed,
+    plays the bundled chime, never while the recorded voice speaks or a call is open; in Node it is laid
+    over the core's frames as they arrive (one writer on the sink), in a browser Web Audio mixes it with
+    the core's voice. The names, texts and limits are the same in the Python and Rust SDKs: change them in
+    all three or none.
 
 ## Conformance
 

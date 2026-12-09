@@ -147,8 +147,9 @@ Nestor lets a device film only over TLS (`https://`), or on Nestor's machine.
 A device can offer the assistant tools of its own (declares `device.tools`): what it can do beyond
 talking, offered to the model only in the conversations held through it. Each tool has a name, a
 description for the model, the JSON Schema of its arguments, whether it only reads the world or
-changes it, and a handler. The SDK checks the arguments against the schema, gives the handler 9 s,
-and answers every call: the text the handler returns, or why it failed. At most 20 tools.
+changes it, and a handler. The SDK checks each schema against the JSON Schema meta-schema when the
+satellite is built, checks the arguments against it, gives the handler 9 s, and answers every call
+exactly once: the text the handler returns, or why it failed. At most 20 tools.
 
 ```ts
 const satellite = new Satellite({
@@ -171,7 +172,8 @@ const satellite = new Satellite({
 `body.engaged` hears the whole set of what occupies the device each time it changes: awake for the
 assistant (`voice`), a `call`, a `live` view, a `snapshot` being taken, a `tool` call running. A robot
 raises its head while the set is not empty. `body.acknowledge` hears that a quick action succeeded
-(a light turned on): show it briefly, no words; a device with a speaker also plays the bundled chime.
+(a light turned on): show it briefly, no words; a device with a speaker also plays the bundled chime,
+unless the recorded voice is speaking or a call is open (it never cuts nor garbles anything).
 
 A device that can update its own software gives an `updater` (declares `device.update`): it finds
 newer versions at the software's own source and installs them, and Nestor's admin asks it to. The
