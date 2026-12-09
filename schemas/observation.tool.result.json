@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://nestorhome.dev/schemas/satellite/1/observation.tool.result.json",
-  "title": "What the call `call_id` gave: its `output` for the model, or the `error` it failed with, never both (needs",
+  "title": "What the call `call_id` gave: its `output` for the model, or the `error` it failed with, never both (needs `device.tools`).",
   "x-protocol": "nestor.satellite/1",
   "x-direction": "to_core",
   "type": "object",
