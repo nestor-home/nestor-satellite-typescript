@@ -52,7 +52,11 @@ import { browserVoice } from "@nestor-home/satellite/voice";
 const satellite = new Satellite({
   ...options,
   voice: browserVoice(),
-  body: { waking: (state) => (talk.dataset.waking = state) }, // asleep or awake: show that it listens
+  body: {
+    // what occupies the device: voice (awake), call, live, snapshot, tool; empty when it rests
+    engaged: (uses) => (talk.dataset.awake = String(uses.has("voice"))),
+    acknowledge: () => flash(), // a quick action succeeded; the SDK also plays a short chime
+  },
 });
 start.onclick = () => satellite.run(); // a click: browsers only play sound after a gesture
 talk.onpointerdown = () => satellite.cancel() || satellite.wake(); // tap to talk, tap again to cut off
@@ -60,8 +64,9 @@ talk.onpointerdown = () => satellite.cancel() || satellite.wake(); // tap to tal
 
 The microphone goes to Nestor only while the device is awake; asleep, it sends silence. Something
 wakes it: a person through its program (`wake()`: a button, a touch), or the household's word, heard on
-the device by the `wakeWord` engine you give it. Nestor puts it back to sleep once it has answered, and
-may keep listening right after a question it asked aloud. A device with no trigger never sends its
+the device by the `wakeWord` engine you give it. It stays awake while the conversation goes on: Nestor
+puts it back to sleep when the person or the assistant closes it, or when nothing was said to the
+assistant for a while, and may keep listening right after a question it asked aloud. A device with no trigger never sends its
 microphone otherwise. Woken while Nestor cannot be reached, a device with a speaker says so in the
 bundled voice. See [Waking](https://nestorhome.dev/docs/satellites/protocol/) in the protocol.
 
@@ -139,13 +144,42 @@ const satellite = new Satellite({
 
 Nestor lets a device film only over TLS (`https://`), or on Nestor's machine.
 
+A device can offer the assistant tools of its own (declares `device.tools`): what it can do beyond
+talking, offered to the model only in the conversations held through it. Each tool has a name, a
+description for the model, the JSON Schema of its arguments, whether it only reads the world or
+changes it, and a handler. The SDK checks the arguments against the schema, gives the handler 9 s,
+and answers every call: the text the handler returns, or why it failed. At most 20 tools.
+
+```ts
+const satellite = new Satellite({
+  ...options,
+  tools: [
+    {
+      name: "blink",
+      description: "Blink the tablet's screen, to show where it is.",
+      parameters: { type: "object", properties: { times: { type: "integer", minimum: 1, maximum: 5 } } },
+      risk: "write",
+      run: async ({ times = 3 }) => {
+        await blink(Number(times));
+        return "blinked";
+      },
+    },
+  ],
+});
+```
+
+`body.engaged` hears the whole set of what occupies the device each time it changes: awake for the
+assistant (`voice`), a `call`, a `live` view, a `snapshot` being taken, a `tool` call running. A robot
+raises its head while the set is not empty. `body.acknowledge` hears that a quick action succeeded
+(a light turned on): show it briefly, no words; a device with a speaker also plays the bundled chime.
+
 A device that can update its own software gives an `updater` (declares `device.update`): it finds
 newer versions at the software's own source and installs them, and Nestor's admin asks it to. The
 manifest names that software (`software`, this SDK by default; a driver published as its own package
 names it).
 
-The recorded voice that says device codes, and that Nestor cannot be reached, is shared under CC BY 4.0: see
-[`voice/LICENSE`](voice/LICENSE).
+The recorded voice that says device codes, and that Nestor cannot be reached, is shared under CC BY 4.0, and
+the acknowledgement's chime is CC0: see [`voice/LICENSE`](voice/LICENSE).
 
 ## Development
 
