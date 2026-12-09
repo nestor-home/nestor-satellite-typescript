@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.10.0](https://github.com/nestor-home/nestor-satellite-typescript/compare/v0.9.0...v0.10.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* offer the device's tools, acknowledge quick actions and tell the body what occupies the device ([#92](https://github.com/nestor-home/nestor-satellite-typescript/issues/92))
+
+### Features
+
+* offer the device's tools, acknowledge quick actions and tell the body what occupies the device ([#92](https://github.com/nestor-home/nestor-satellite-typescript/issues/92)) ([386bfc4](https://github.com/nestor-home/nestor-satellite-typescript/commit/386bfc4e3f0f572626cd31c7c9d7ddd1ec59e7a6))
+
 ## [0.9.0](https://github.com/nestor-home/nestor-satellite-typescript/compare/v0.8.0...v0.9.0) (2026-12-08)
 
 
