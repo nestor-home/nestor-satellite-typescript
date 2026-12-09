@@ -1,12 +1,14 @@
 /**
- * Where a device keeps its state for one core: its token, its only credential, and the enrollment
- * codes the core refused (P5), as SHA-256 hashes, so that a restarted device never sends one again.
- * A saved state for another core or device is useless and reads as none. The token is forgotten
- * when the core refuses it (revoked, or paired again elsewhere); the refused codes stay.
+ * Where a device keeps its state for one core: its token, its only credential, the enrollment
+ * codes the core refused (P5), as SHA-256 hashes, so that a restarted device never sends one again,
+ * and the level its sound plays at (the `volume` tool). A saved state for another core or device is
+ * useless and reads as none. The token is forgotten when the core refuses it (revoked, or paired
+ * again elsewhere); the refused codes and the volume stay.
  *
  * `LocalStorageTokenStore` serves browsers; `FileTokenStore` (in `@nestor-home/satellite/node`)
  * serves Node with a file only its owner can read. All keep the same JSON as the Python SDK's file:
- * `{"core": …, "device_id": …, "token": … (once paired), "refused": {"<sha256 hex>": "<reason>"}}`.
+ * `{"core": …, "device_id": …, "token": … (once paired), "refused": {"<sha256 hex>": "<reason>"}, "volume": …}`,
+ * `volume` (0 to 100) left out at its default, 100.
  */
 
 import { REFUSAL_REASONS, type RefusalReason } from "./wire.js";
@@ -25,15 +27,23 @@ export interface TokenStore {
   refused(core: string, deviceId: string): MaybePromise<RefusedCodes>;
   /** Remember that the core refused the enrollment code whose hash is `hash`. */
   refuse(core: string, deviceId: string, hash: string, reason: RefusalReason): MaybePromise<void>;
+  /** The level the device plays its sound at, 0 to 100; 100 when none was kept. */
+  volume(core: string, deviceId: string): MaybePromise<number>;
+  /** Keep the level the device plays its sound at (an integer from 0 to 100). */
+  keepVolume(core: string, deviceId: string, level: number): MaybePromise<void>;
 }
+
+/** The level a device plays its sound at when none was set: as it is. */
+export const DEFAULT_VOLUME = 100;
 
 /** What a store keeps for one core and one device. */
 export interface DeviceState {
   readonly token: string | null;
   readonly refused: RefusedCodes;
+  readonly volume: number;
 }
 
-const EMPTY: DeviceState = Object.freeze({ token: null, refused: Object.freeze({}) });
+const EMPTY: DeviceState = Object.freeze({ token: null, refused: Object.freeze({}), volume: DEFAULT_VOLUME });
 const HASH = /^[0-9a-f]{64}$/;
 
 /** The saved JSON's state; empty when unreadable, or for another core or device. */
@@ -54,17 +64,22 @@ export function readState(text: string | null, core: string, deviceId: string): 
       refused[hash] = REFUSAL_REASONS.includes(reason as RefusalReason) ? (reason as RefusalReason) : "unknown";
     }
   }
-  return { token, refused };
+  const { volume } = saved;
+  const level =
+    typeof volume === "number" && Number.isInteger(volume) && volume >= 0 && volume <= 100 ? volume : DEFAULT_VOLUME;
+  return { token, refused, volume: level };
 }
 
 /** The JSON to save; `null` when there is nothing to keep. */
 export function writeState(core: string, deviceId: string, state: DeviceState): string | null {
-  if (state.token === null && Object.keys(state.refused).length === 0) return null;
+  const volume = state.volume === DEFAULT_VOLUME ? {} : { volume: state.volume };
+  if (state.token === null && Object.keys(state.refused).length === 0 && !("volume" in volume)) return null;
   return JSON.stringify({
     core,
     device_id: deviceId,
     ...(state.token === null ? {} : { token: state.token }),
     refused: state.refused,
+    ...volume,
   });
 }
 
@@ -110,6 +125,14 @@ export class MemoryTokenStore implements TokenStore {
       refused: { ...state.refused, [hash]: reason },
     }));
   }
+
+  volume(core: string, deviceId: string): number {
+    return readState(this.saved, core, deviceId).volume;
+  }
+
+  keepVolume(core: string, deviceId: string, level: number): void {
+    this.saved = changed(this.saved, core, deviceId, (state) => ({ ...state, volume: level }));
+  }
 }
 
 /** The part of the Web Storage API this store uses. */
@@ -154,6 +177,14 @@ export class LocalStorageTokenStore implements TokenStore {
     );
   }
 
+  volume(core: string, deviceId: string): number {
+    return readState(this.read(), core, deviceId).volume;
+  }
+
+  keepVolume(core: string, deviceId: string, level: number): void {
+    this.write(changed(this.read(), core, deviceId, (state) => ({ ...state, volume: level })));
+  }
+
   private read(): string | null {
     try {
       return this.storage()?.getItem(this.key) ?? null;
@@ -172,7 +203,7 @@ export class LocalStorageTokenStore implements TokenStore {
   }
 }
 
-/** The saved JSON without its token: the refused codes stay; `null` when nothing is left. */
+/** The saved JSON without its token: the refused codes and the volume stay; `null` when nothing is left. */
 export function forgotten(text: string | null): string | null {
   if (text === null) return null;
   let saved: unknown;

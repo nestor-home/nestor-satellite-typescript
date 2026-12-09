@@ -71,6 +71,16 @@ describe.each([
     expect(await store.refused(CORE, "salon")).toEqual({ [HASH]: "expired", [HASH.replace("a", "b")]: "used" });
     expect(await store.refused("http://other:8471", "salon")).toEqual({});
   });
+
+  it("keeps the volume beside it, and after it is forgotten", async () => {
+    const store = await make();
+    expect(await store.volume(CORE, "salon")).toBe(100);
+    await store.keepVolume(CORE, "salon", 40);
+    await store.save(CORE, "salon", "nst1_secret");
+    await store.forget();
+    expect(await store.volume(CORE, "salon")).toBe(40);
+    expect(await store.volume(CORE, "cuisine")).toBe(100);
+  });
 });
 
 describe("in a browser", () => {
@@ -100,6 +110,21 @@ describe("in a file", () => {
       token: "nst1_secret",
       refused: {},
     });
+  });
+
+  it("writes the volume as the Python SDK does, left out at 100, one change after the other", async () => {
+    const path = join(await mkdtemp(join(tmpdir(), "nestor-")), "t.json");
+    const store = new FileTokenStore(path);
+    await Promise.all([store.save(CORE, "salon", "nst1_secret"), store.keepVolume(CORE, "salon", 40)]);
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+      core: CORE,
+      device_id: "salon",
+      token: "nst1_secret",
+      refused: {},
+      volume: 40,
+    });
+    await store.keepVolume(CORE, "salon", 100);
+    expect(JSON.parse(await readFile(path, "utf8"))).not.toHaveProperty("volume");
   });
 
   it("written by the Python SDK, reads the same", async () => {
