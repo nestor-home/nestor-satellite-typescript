@@ -1,7 +1,7 @@
 /** The Node adapter: over a scripted `@roamhq/wrtc`, then over the real one, loopback to a core peer. */
 
 import { describe, expect, it } from "vitest";
-import type { PeerEvents } from "../src/index.js";
+import { Messages, type PeerEvents, quietLogger } from "../src/index.js";
 import {
   type AudioSource,
   loadWrtc,
@@ -92,6 +92,34 @@ describe("in Node", () => {
     expect(played).toEqual([new Int16Array(160).fill(3000)]); // what the sink plays (W5)
     expect(sink.samples).toBe(160);
     expect(sinks[0]?.stopped).toBe(true);
+  });
+
+  it("lays the chime over the core's frames while they play: one writer on the sink, nothing cut", async () => {
+    const { wrtc, sinks } = scripted();
+    const sink = new RecordingSink(16_000);
+    const webrtc = nodeVoice({ wrtc, sink });
+    const recorded = webrtc.recorded?.(new Messages("en"), quietLogger);
+    await webrtc.open({ capture: false, playback: true });
+    const bridge = webrtc as unknown as { incoming(e: { track: W3cTrack }, onAudio: () => void): () => void };
+    const stop = bridge.incoming({ track: { kind: "audio", stop: () => {} } }, () => {});
+    const voice = new Int16Array(480).fill(2000); // 10 ms of the core's voice, mono at 48 kHz
+    const frames = setInterval(() => sinks[0]?.ondata?.({ samples: voice, sampleRate: 48_000 }), 10);
+    try {
+      recorded?.chime();
+      await until(() => recorded?.speaking === false && sink.chunks.length > 40, 5000);
+    } finally {
+      clearInterval(frames);
+    }
+    const heard = sink.chunks.length;
+    stop();
+    await webrtc.close();
+    // Only the core's frames reached the sink, each 10 ms long: the chime rode on them.
+    expect(sink.chunks.slice(0, heard).every((chunk) => chunk.length === 160)).toBe(true);
+    const chimed = sink.chunks.filter((chunk) => chunk.some((sample) => sample !== 2000));
+    expect(chimed.length).toBeGreaterThan(5);
+    // The core's voice under it is still there: the chime is added, not put in its place.
+    const all = Int16Array.from(sink.chunks.flatMap((chunk) => [...chunk]));
+    expect(all.reduce((sum, sample) => sum + sample, 0) / all.length).toBeCloseTo(2000, -2);
   });
 
   it("declares the audio it was given: a source for capture, a sink for playback", () => {

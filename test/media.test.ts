@@ -19,6 +19,7 @@ import {
 import { type AudioSession, type FakePeer, FakeVoice } from "./support/audio.js";
 import { FakeCamera, PICTURE } from "./support/camera.js";
 import { type CoreLink, FakeCore, message, until } from "./support/core.js";
+import { RecordingSpeaker } from "./support/voice.js";
 
 const DEVICE = { id: "camera-entree", model: "raspberry-pi-zero", room: "entree" };
 const CALL = [AUDIO_CAPTURE, AUDIO_PLAYBACK];
@@ -42,8 +43,8 @@ afterEach(async () => {
 
 type Given = { [K in keyof SatelliteOptions]?: SatelliteOptions[K] | undefined };
 
-async function start(options: Given = {}): Promise<Running> {
-  const voice = new FakeVoice();
+async function start(options: Given = {}, speaker?: RecordingSpeaker): Promise<Running> {
+  const voice = new FakeVoice(speaker === undefined ? {} : { speaker });
   const core = await FakeCore.start<AudioSession>({ voice });
   const camera = new FakeCamera();
   const shown: boolean[] = [];
@@ -252,6 +253,25 @@ describe("media sessions", () => {
     await until(() => call.closed);
     const again = await core.audio.next();
     expect(again.peer).not.toBe(talking.peer);
+  });
+
+  it("keep the acknowledgement's chime out of a call, and let it play after", async () => {
+    const speaker = new RecordingSpeaker();
+    const running = await start({ camera: undefined, pairing: { pollMs: 5, voice: false } }, speaker);
+    const { core } = running;
+    const link = await welcomed(running, CALL);
+    await core.audio.next();
+    core.opened.add("call");
+    open(link, "call", { video: false, audio: true });
+    await core.media.next();
+    link.send(message("intent.acknowledge", {}, "a-1"));
+    await link.nextOfType("ack");
+    await pause(150);
+    expect(speaker.samples).toBe(0); // the person on the line hears no chime
+    link.send(message("intent.media.close", { session: "call" }));
+    await core.audio.next();
+    link.send(message("intent.acknowledge", {}, "a-2"));
+    await until(() => speaker.samples > 0);
   });
 
   it("have the microphone whole in a call: the device falls asleep and nothing wakes it meanwhile", async () => {
