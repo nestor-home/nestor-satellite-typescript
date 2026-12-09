@@ -159,8 +159,7 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     `W3cPeer` hands the TURN credentials to `RTCPeerConnection`). After an `intent.ice` (the dispatcher's
     `iceChanged`), the voice connection is made again with the new servers once `Engagement.idle()` (asleep, no call,
     view, picture or tool), never during a conversation; a media session is not redone. No driver option and no CLI
-    flag sets ICE servers. `schemas/` holds `intent.ice` and `welcome.ice` copied by hand until
-    the core's release that has them.
+    flag sets ICE servers. A TURN server comes with a username and a credential, a STUN server with neither.
 
 ## Conformance
 

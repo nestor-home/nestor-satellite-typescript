@@ -301,7 +301,7 @@ export interface Welcome {
 export interface IceServer {
   /** 1 to 8 `stun:`, `stuns:`, `turn:` or `turns:` URLs. */
   readonly urls: readonly string[];
-  /** With `credential`, or neither (a STUN server). */
+  /** With `credential` on a server with a TURN URL, neither on a STUN server. */
   readonly username?: string;
   readonly credential?: string;
 }
@@ -614,11 +614,15 @@ function iceServers(value: unknown, where: string): IceServer[] {
     ) {
       throw new ProtocolError(`${at}.urls: 1 to ${MAX_ICE_URLS} stun:, stuns:, turn: or turns: URLs`);
     }
+    const relays = urls.some((url) => url.startsWith("turn"));
     if (username === undefined && credential === undefined) {
-      if (urls.some((url) => url.startsWith("turn"))) {
+      if (relays) {
         throw new ProtocolError(`${at}: a TURN server comes with a username and a credential`);
       }
       return { urls };
+    }
+    if (!relays) {
+      throw new ProtocolError(`${at}: only a TURN server comes with a username and a credential`);
     }
     if (!iceText(username) || !iceText(credential)) {
       throw new ProtocolError(`${at}: a username and a credential go together, 1 to ${MAX_ICE_TEXT} characters each`);
