@@ -104,21 +104,28 @@
                 "type": "array",
                 "items": {
                   "type": "string",
-                  "pattern": "^(stun|stuns|turn|turns):"
+                  "minLength": 6,
+                  "maxLength": 512,
+                  "pattern": "^(stun|stuns|turn|turns):\\S+$"
                 },
                 "minItems": 1,
                 "maxItems": 8
               },
               "username": {
-                "type": "string"
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
               },
               "credential": {
-                "type": "string"
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
               }
             },
             "required": [
               "urls"
             ],
+            "additionalProperties": false,
             "dependentRequired": {
               "username": [
                 "credential"
@@ -126,8 +133,7 @@
               "credential": [
                 "username"
               ]
-            },
-            "additionalProperties": false
+            }
           },
           "minItems": 0,
           "maxItems": 4

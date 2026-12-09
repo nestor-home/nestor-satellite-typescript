@@ -51,7 +51,9 @@ export const DEFAULT_WAKE_SENSITIVITY = 0.5;
 export const MAX_ICE_SERVERS = 4;
 export const MAX_ICE_URLS = 8;
 /** An ICE server's URL: STUN or TURN, plain or over TLS. */
-export const ICE_URL = /^(stun|stuns|turn|turns):/;
+export const ICE_URL = /^(stun|stuns|turn|turns):\S+$/;
+/** An ICE server's URL, username and credential: 1 to 512 characters each. */
+export const MAX_ICE_TEXT = 512;
 /** A dedicated model's format: free text, lower case (`livekit-v2`, `openwakeword`, a custom one). */
 export const WAKE_MODEL_FORMAT = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i;
@@ -598,17 +600,19 @@ function iceServers(value: unknown, where: string): IceServer[] {
     const server = record(item, at);
     exactKeys(server, ["urls", "username", "credential"], ["urls"], at);
     const { urls, username, credential } = server;
+    const fits = (text: unknown): text is string =>
+      typeof text === "string" && text.length > 0 && text.length <= MAX_ICE_TEXT;
     if (
       !isStrings(urls) ||
       urls.length === 0 ||
       urls.length > MAX_ICE_URLS ||
-      !urls.every((url) => ICE_URL.test(url))
+      !urls.every((url) => fits(url) && ICE_URL.test(url))
     ) {
       throw new ProtocolError(`${at}.urls: 1 to ${MAX_ICE_URLS} stun:, stuns:, turn: or turns: URLs`);
     }
     if (username === undefined && credential === undefined) return { urls };
-    if (typeof username !== "string" || typeof credential !== "string") {
-      throw new ProtocolError(`${at}: a username and a credential go together, as strings`);
+    if (!fits(username) || !fits(credential)) {
+      throw new ProtocolError(`${at}: a username and a credential go together, 1 to ${MAX_ICE_TEXT} characters each`);
     }
     return { urls, username, credential };
   });

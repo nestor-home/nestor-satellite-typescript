@@ -77,7 +77,7 @@ it("knows every value the core may send", () => {
   expect(ice.maxItems).toBe(wire.MAX_ICE_SERVERS);
   expect(ice.items.properties.urls).toMatchObject({
     maxItems: wire.MAX_ICE_URLS,
-    items: { pattern: wire.ICE_URL.source },
+    items: { pattern: wire.ICE_URL.source, maxLength: wire.MAX_ICE_TEXT },
   });
   expect(field("welcome.json", "ice")).toEqual(ice);
 });
