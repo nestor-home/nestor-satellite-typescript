@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.11.0](https://github.com/nestor-home/nestor-satellite-typescript/compare/v0.10.1...v0.11.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* take the ICE servers from the core ([#97](https://github.com/nestor-home/nestor-satellite-typescript/issues/97))
+
+### Features
+
+* take the ICE servers from the core ([#97](https://github.com/nestor-home/nestor-satellite-typescript/issues/97)) ([f6852fa](https://github.com/nestor-home/nestor-satellite-typescript/commit/f6852facc98a015a8778950f328271fc01edafb8))
+
 ## [0.10.1](https://github.com/nestor-home/nestor-satellite-typescript/compare/v0.10.0...v0.10.1) (2026-12-09)
 
 
