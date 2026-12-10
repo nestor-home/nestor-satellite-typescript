@@ -6,8 +6,8 @@
  * The satellite sends `hello` (its manifest and token) first, then `ack`s, observations
  * (`observation.wake`, `observation.wake.cancelled`, `observation.wake_word` and `observation.tool.result`
  * included), typed text, `update.status` and `media.snapshot`; the core sends `welcome` and `intent.*`
- * (`intent.media.*`, `intent.listen`, `intent.sleep`, `intent.wake_word`, `intent.tool.call` and
- * `intent.acknowledge` included). Reading is strict about the messages this SDK knows (a malformed one is a
+ * (`intent.media.*`, `intent.listen`, `intent.sleep`, `intent.wake_word`, `intent.tool.call`,
+ * `intent.acknowledge` and `intent.ice` included). Reading is strict about the messages this SDK knows (a malformed one is a
  * `ProtocolError`) and lenient about the ones it does not: an unknown type from a newer core is
  * returned as `null`, so it never breaks an older driver.
  *
@@ -47,6 +47,13 @@ export const MAX_TOOL_OUTPUT = 8000;
 export const MAX_TOOL_ERROR = 500;
 /** The sensitivity when nothing else says: the engine's own balance between false wakes and misses. */
 export const DEFAULT_WAKE_SENSITIVITY = 0.5;
+/** `welcome.ice` and `intent.ice`: 0 to 4 servers, each with 1 to 8 URLs. */
+export const MAX_ICE_SERVERS = 4;
+export const MAX_ICE_URLS = 8;
+/** An ICE server's URL: STUN or TURN, plain or over TLS. */
+export const ICE_URL = /^(stun|stuns|turn|turns):\S+$/;
+/** An ICE server's URL, username and credential: 1 to 512 characters each. */
+export const MAX_ICE_TEXT = 512;
 /** A dedicated model's format: free text, lower case (`livekit-v2`, `openwakeword`, a custom one). */
 export const WAKE_MODEL_FORMAT = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i;
@@ -280,6 +287,32 @@ export interface Welcome {
   readonly voice: boolean;
   /** The household's wake word, for a device allowed `audio.capture`; `null` when the core does not say. */
   readonly wake: WakeSetting | null;
+  /**
+   * The ICE servers as the welcome gave them; empty when the core has none. Each `intent.ice` replaces them for every
+   * new connection (R1): the SDK keeps the last ones, these credentials expire.
+   */
+  readonly ice: readonly IceServer[];
+}
+
+/**
+ * A STUN or TURN server the core says to reach it through, named as the W3C's `RTCIceServer`. A TURN server comes
+ * with credentials made for this device, which expire: the core sends fresh ones (`intent.ice`) before.
+ */
+export interface IceServer {
+  /** 1 to 8 `stun:`, `stuns:`, `turn:` or `turns:` URLs. */
+  readonly urls: readonly string[];
+  /** With `credential` on a server with a TURN URL, neither on a STUN server. */
+  readonly username?: string;
+  readonly credential?: string;
+}
+
+/**
+ * The ICE servers to use from now on (R1): every new connection takes them, and the voice's is made again with them
+ * once nothing occupies the device; a media session keeps its own.
+ */
+export interface IceIntent {
+  readonly type: "intent.ice";
+  readonly servers: readonly IceServer[];
 }
 
 /** A model trained for the household's word, fetched from the core by its SHA-256. */
@@ -416,7 +449,8 @@ export type Intent =
   | WakeIntent
   | WakeWordIntent
   | ToolCallIntent
-  | AcknowledgeIntent;
+  | AcknowledgeIntent
+  | IceIntent;
 export type CoreMessage = Welcome | Intent;
 
 export interface Received {
@@ -446,11 +480,11 @@ function read(type: string, payload: Record<string, unknown>): CoreMessage | nul
     case "welcome": {
       exactKeys(
         payload,
-        ["device_id", "room", "capabilities", "voice", "wake"],
+        ["device_id", "room", "capabilities", "voice", "wake", "ice"],
         ["device_id", "room", "capabilities"],
         type,
       );
-      const { device_id, room, capabilities, voice, wake } = payload;
+      const { device_id, room, capabilities, voice, wake, ice } = payload;
       if (typeof device_id !== "string" || typeof room !== "string") {
         throw new ProtocolError("welcome: device_id and room must be strings");
       }
@@ -466,8 +500,12 @@ function read(type: string, payload: Record<string, unknown>): CoreMessage | nul
         capabilities: new Set(capabilities),
         voice: voice ?? true,
         wake: wake === undefined ? null : wakeSetting(wake, `${type}.wake`),
+        ice: ice === undefined ? [] : iceServers(ice, `${type}.ice`),
       };
     }
+    case "intent.ice":
+      exactKeys(payload, ["servers"], ["servers"], type);
+      return { type, servers: iceServers(payload.servers, `${type}.servers`) };
     case "intent.wake_word":
       return { type, ...wakeSetting(payload, type) };
     case "intent.behavior": {
@@ -557,6 +595,45 @@ function wakeSetting(value: unknown, where: string): WakeSetting {
     throw new ProtocolError(`${where}.model.format must match ${WAKE_MODEL_FORMAT.source}`);
   }
   return { word, variants, sensitivity, model: { sha256, size, format } };
+}
+
+function iceServers(value: unknown, where: string): IceServer[] {
+  if (!Array.isArray(value) || value.length > MAX_ICE_SERVERS) {
+    throw new ProtocolError(`${where}: a list of up to ${MAX_ICE_SERVERS} servers`);
+  }
+  return value.map((item, i) => {
+    const at = `${where}[${i}]`;
+    const server = record(item, at);
+    exactKeys(server, ["urls", "username", "credential"], ["urls"], at);
+    const { urls, username, credential } = server;
+    if (
+      !isStrings(urls) ||
+      urls.length === 0 ||
+      urls.length > MAX_ICE_URLS ||
+      !urls.every((url) => iceText(url) && ICE_URL.test(url))
+    ) {
+      throw new ProtocolError(`${at}.urls: 1 to ${MAX_ICE_URLS} stun:, stuns:, turn: or turns: URLs`);
+    }
+    const relays = urls.some((url) => url.startsWith("turn"));
+    if (username === undefined && credential === undefined) {
+      if (relays) {
+        throw new ProtocolError(`${at}: a TURN server comes with a username and a credential`);
+      }
+      return { urls };
+    }
+    if (!relays) {
+      throw new ProtocolError(`${at}: only a TURN server comes with a username and a credential`);
+    }
+    if (!iceText(username) || !iceText(credential)) {
+      throw new ProtocolError(`${at}: a username and a credential go together, 1 to ${MAX_ICE_TEXT} characters each`);
+    }
+    return { urls, username, credential };
+  });
+}
+
+/** An ICE server's URL, username or credential: 1 to `MAX_ICE_TEXT` characters. */
+function iceText(text: unknown): text is string {
+  return typeof text === "string" && text.length > 0 && characters(text) <= MAX_ICE_TEXT;
 }
 
 function session(value: unknown, where: string): string {

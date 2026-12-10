@@ -29,7 +29,13 @@ import type { Messages } from "./i18n.js";
 import { describe, type Logger } from "./log.js";
 import { AUDIO_CAPTURE, AUDIO_PLAYBACK, VIDEO_CAPTURE } from "./protocol.js";
 import type { WakeGate } from "./wake.js";
-import { type MediaIntent, type MediaOpenIntent, mediaSnapshot, type SatelliteMessage } from "./wire.js";
+import {
+  type IceServer,
+  type MediaIntent,
+  type MediaOpenIntent,
+  mediaSnapshot,
+  type SatelliteMessage,
+} from "./wire.js";
 
 /**
  * A camera: declares `video.capture`. The SDK opens it for each session that films and each still
@@ -44,9 +50,10 @@ export interface Camera {
   still(): Promise<Uint8Array>;
   /**
    * One connection for one session, carrying the open camera's video; for a call, `call` is the
-   * voice, opened both ways, whose microphone and speaker the connection also carries.
+   * voice, opened both ways, whose microphone and speaker the connection also carries. It uses exactly the ICE
+   * servers `ice`, the ones the core gave last (R1).
    */
-  createPeer(events: PeerEvents, call: Voice | null): Peer | Promise<Peer>;
+  createPeer(events: PeerEvents, call: Voice | null, ice: readonly IceServer[]): Peer | Promise<Peer>;
 }
 
 /** Shows that something is filmed or heard (a light, a screen); returns at once. Declares `media.indicator`. */
@@ -90,6 +97,8 @@ export interface MediaSetup {
   /** `POST /satellites/{device_id}/media` with the session and the offer: the core's answer. */
   readonly offer: (session: string, offer: SessionDescription, signal: AbortSignal) => Promise<SessionDescription>;
   readonly send: (message: SatelliteMessage) => boolean;
+  /** The ICE servers the core gave last, read for each new connection (R1). */
+  readonly ice: () => readonly IceServer[];
   /** The voice with the assistant, which steps aside during a call. */
   readonly voiceHold: VoiceHold;
   /** Between the microphone and the core, which hands the microphone whole to a call. */
@@ -213,8 +222,9 @@ export class MediaSessions {
       }
       signal.throwIfAborted();
       const events: PeerEvents = { onClosed: (reason) => finish(reason), onAudio: () => {} };
-      if (camera !== null) peer = await camera.camera.createPeer(events, voice ?? null);
-      else if (voice !== undefined) peer = await voice.createPeer(events);
+      const ice = this.setup.ice();
+      if (camera !== null) peer = await camera.camera.createPeer(events, voice ?? null, ice);
+      else if (voice !== undefined) peer = await voice.createPeer(events, ice);
       if (peer === null) return;
       await peer.accept(await this.setup.offer(intent.session, await peer.offer(), signal));
       const reason = await over;

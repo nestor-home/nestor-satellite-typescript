@@ -49,8 +49,9 @@ export function message(type: string, payload: Json, id = `m-${Math.random().toS
   return { type, id, at: "2026-10-30T12:00:00.000000+00:00", payload };
 }
 
-export function welcome(deviceId: string, room: string, capabilities: string[], voice = true, wake?: Json): Json {
-  return message("welcome", { device_id: deviceId, room, capabilities, voice, ...(wake ? { wake } : {}) });
+/** A welcome; `extra`: its optional fields (`wake`, `ice`). */
+export function welcome(deviceId: string, room: string, capabilities: string[], voice = true, extra: Json = {}): Json {
+  return message("welcome", { device_id: deviceId, room, capabilities, voice, ...extra });
 }
 
 /** A media offer the core answered: `sdp` is the device's peer, answered with `answer:<sdp>`. */
@@ -96,11 +97,11 @@ export class CoreLink {
     });
   }
 
-  /** Answer the hello: the room, what the household allows, whether the core talks with it, its wake word. */
-  welcome(allowed: string[], room = "entree", voice = true, wake?: Json): void {
+  /** Answer the hello: the room, what the household allows, whether the core talks with it, `extra` (`wake`, `ice`). */
+  welcome(allowed: string[], room = "entree", voice = true, extra: Json = {}): void {
     this.allowed = new Set(allowed);
     this.welcomedAt = Date.now();
-    this.send(welcome(this.deviceId, room, allowed, voice, wake));
+    this.send(welcome(this.deviceId, room, allowed, voice, extra));
   }
 
   send(message: Json): void {

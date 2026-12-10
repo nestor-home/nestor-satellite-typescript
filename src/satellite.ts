@@ -24,6 +24,10 @@
  * The voice is offered only when the welcome says the core talks with the device (`voice`); without,
  * its microphone and speaker only serve calls.
  *
+ * Every new WebRTC connection (the voice, a session) reaches the core through exactly the ICE servers the core gave
+ * last, credentials included: `welcome.ice`, then each `intent.ice` (R1). After new servers, the voice's connection is
+ * made again with them once the device is asleep and nothing occupies it; a media session keeps its own.
+ *
  * A voice with a microphone is heard for the satellite's whole life, on the device: it goes to the
  * core only while the device is awake (`./wake.ts`, rules W1 to W6), from its `wakeWord` or `wake()`
  * (a button, a touch) until the core puts it to sleep, or `cancel()`; otherwise silence. Woken while
@@ -256,6 +260,9 @@ export interface SatelliteOptions {
 }
 
 /** The capabilities what the driver provides stands for, and what each needs. */
+/** Why a voice connection ends to be made again through the core's new ICE servers (R1). */
+const RENEW = "new ICE servers";
+
 const PROVIDED = [
   [TEXT_INPUT, "text.input: true"],
   [TEXT_DISPLAY, "a text.display callback"],
@@ -770,7 +777,7 @@ export class Satellite {
       const needs = voice === undefined || !this.welcome?.voice ? null : this.audioNeeds(voice);
       if (voice !== undefined && needs !== null) {
         voiceHold = new VoiceHold((stop) =>
-          this.audio(voice, token, needs, stop, () => {
+          this.audio(voice, token, needs, dispatcher, stop, () => {
             end(LINK_CLOSE.tokenRefused, "the audio offer's token was refused");
           }),
         );
@@ -787,6 +794,7 @@ export class Satellite {
               voice,
               offer: (session, offer, stop) => this.offerMedia(session, offer, token, stop),
               send,
+              ice: () => dispatcher.ice,
               voiceHold: hold,
               gate,
               onMedia,
@@ -915,11 +923,16 @@ export class Satellite {
     return needs.capture || needs.playback ? needs : null;
   }
 
-  /** Audio while the link is up: offered, and offered again with a growing delay when it fails (A3). */
+  /**
+   * Audio while the link is up: offered, and offered again with a growing delay when it fails (A3). Each connection
+   * takes the ICE servers the core gave last; when it gives new ones, the connection is made again with them as soon
+   * as nothing occupies the device, never during a conversation (R1).
+   */
   private async audio(
     voice: Voice,
     token: string,
     needs: MediaNeeds,
+    ice: Pick<Dispatcher, "ice" | "iceChanged">,
     stop: AbortSignal,
     refused: () => void,
   ): Promise<void> {
@@ -935,16 +948,25 @@ export class Satellite {
       try {
         await voice.open(needs);
         stop.throwIfAborted();
-        peer = await voice.createPeer({
-          onClosed: (reason) => finish(reason),
-          onAudio: () => this.call(() => this.body.heartbeat?.()),
-        });
+        // Read with the servers below, in the same tick: new servers after these redo the connection at rest.
+        void ice.iceChanged.then(() => this.engagement.idle()).then(() => finish(RENEW));
+        peer = await voice.createPeer(
+          {
+            onClosed: (reason) => finish(reason),
+            onAudio: () => this.call(() => this.body.heartbeat?.()),
+          },
+          ice.ice,
+        );
         await peer.accept(await this.offerAudio(await peer.offer(), token, stop));
         this.audioConnections += 1;
         backoff.reset();
         this.logger.info("audio connected");
         if (needs.capture) this.gate?.use("assistant");
         const reason = await over;
+        if (reason === RENEW) {
+          this.logger.info("connecting the audio again with the core's new ICE servers");
+          continue; // `finally` closes this one; no delay
+        }
         if (!stop.aborted) this.logger.warn(this.messages.format("audio-failed", { error: reason }));
       } catch (error) {
         if (stop.aborted) break;

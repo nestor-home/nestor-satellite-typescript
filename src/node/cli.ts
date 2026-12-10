@@ -73,7 +73,6 @@ Options:
   --enter-to-talk       an empty line wakes it (its microphone goes to Nestor), another cuts it off
   --text                talk in writing too: each line typed is sent, the answers are printed
   --no-voice            no microphone nor speaker (with --text: a terminal satellite)
-  --ice <url>           a STUN/TURN server, repeatable; only needed beyond the local network
   --locale <tag>        the language it speaks to people in: en, fr (default: $LC_ALL, $LANG…)
   -v, --verbose         say what happens
   --version             print the SDK version
@@ -88,7 +87,6 @@ export interface Arguments {
   readonly tokenFile: string;
   readonly input: string;
   readonly output: string;
-  readonly ice: readonly string[];
   readonly text: boolean;
   readonly voice: boolean;
   readonly enterToTalk: boolean;
@@ -123,7 +121,6 @@ export function parse(argv: readonly string[], env: Environment = process.env): 
       "token-file": { type: "string" },
       input: { type: "string" },
       output: { type: "string" },
-      ice: { type: "string", multiple: true },
       text: { type: "boolean" },
       voice: { type: "boolean" },
       "enter-to-talk": { type: "boolean" },
@@ -172,7 +169,6 @@ export function parse(argv: readonly string[], env: Environment = process.env): 
     tokenFile: values["token-file"] ?? `~/.config/nestor-satellite/${id}.json`,
     input: values.input ?? DEFAULT_INPUT,
     output: values.output ?? DEFAULT_OUTPUT,
-    ice: values.ice ?? [],
     text: values.text ?? false,
     voice,
     enterToTalk,
@@ -271,7 +267,7 @@ export function build(
 function voice(args: Arguments, logger: Logger): Voice {
   const source: AudioSource = args.input === "none" ? new SilenceSource(RATE) : new CommandSource(args.input);
   const sink: AudioSink = args.output === "none" ? new DiscardSink(RATE) : new CommandSink(args.output);
-  return nodeVoice({ source, sink, iceServers: args.ice, logger });
+  return nodeVoice({ source, sink, logger });
 }
 
 /**

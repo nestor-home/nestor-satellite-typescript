@@ -11,6 +11,7 @@ import type { Peer, PeerEvents, Voice } from "../audio.js";
 import { describe, type Logger, quietLogger } from "../log.js";
 import type { Camera } from "../media.js";
 import { audioBridge, W3cPeer, type W3cPeerConnectionConstructor, type W3cTrack } from "../voice/w3c.js";
+import type { IceServer } from "../wire.js";
 
 /** What this module needs of a `<canvas>` (an `HTMLCanvasElement` fits). */
 export interface CanvasLike {
@@ -51,8 +52,6 @@ interface VideoGlobals {
 interface CommonOptions {
   /** JPEG quality of still pictures, from 0 to 1 (default 0.85). */
   readonly quality?: number;
-  /** STUN/TURN URLs, only needed beyond the local network. */
-  readonly iceServers?: readonly string[];
   readonly logger?: Logger;
 }
 
@@ -122,13 +121,13 @@ class W3cCamera implements Camera {
     return new Uint8Array(await blob.arrayBuffer());
   }
 
-  createPeer(events: PeerEvents, call: Voice | null): Peer {
+  createPeer(events: PeerEvents, call: Voice | null, ice: readonly IceServer[]): Peer {
     const Connection = globals().RTCPeerConnection;
     if (Connection === undefined) throw new Error("this browser has no WebRTC (RTCPeerConnection)");
     if (this.track === null) throw new Error("open the camera before creating a peer");
     const audio = call === null ? null : audioBridge(call);
     if (call !== null && audio === null) throw new Error("a call through the camera needs a voice of this SDK");
-    return new W3cPeer(Connection, { audio, video: this.track }, events, this.options.iceServers ?? [], this.logger);
+    return new W3cPeer(Connection, { audio, video: this.track }, events, ice, this.logger);
   }
 }
 

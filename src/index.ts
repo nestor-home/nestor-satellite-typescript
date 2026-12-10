@@ -132,4 +132,5 @@ export {
   type WakeWordRequest,
   wakeWords,
 } from "./wake.js";
+export type { IceServer } from "./wire.js";
 export * as wire from "./wire.js";

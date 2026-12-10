@@ -21,6 +21,7 @@ import {
 } from "../audio.js";
 import type { Messages } from "../i18n.js";
 import { describe, type Logger, quietLogger } from "../log.js";
+import type { IceServer } from "../wire.js";
 import { BundledVoice, type Speaker } from "./spoken.js";
 import { type AudioBridge, W3cPeer, type W3cPeerConnectionConstructor, type W3cTrack } from "./w3c.js";
 
@@ -72,8 +73,6 @@ export interface BrowserVoiceOptions {
   readonly element?: AudioElementLike | null;
   /** Where the SDK says the device code itself (default: `webAudioSpeaker()`, `null` for none). */
   readonly speaker?: Speaker | null;
-  /** STUN/TURN URLs, only needed beyond the local network. */
-  readonly iceServers?: readonly string[];
   readonly logger?: Logger;
 }
 
@@ -269,9 +268,9 @@ class BrowserVoice implements Voice, AudioBridge {
     if (needs.capture && this.capture) this.sending = await this.acquire();
   }
 
-  createPeer(events: PeerEvents): Peer {
+  createPeer(events: PeerEvents, ice: readonly IceServer[]): Peer {
     if (this.connection === null) throw new Error("open the voice before creating a peer");
-    return new W3cPeer(this.connection, { audio: this }, events, this.options.iceServers ?? [], this.logger);
+    return new W3cPeer(this.connection, { audio: this }, events, ice, this.logger);
   }
 
   async close(): Promise<void> {

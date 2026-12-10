@@ -8,6 +8,7 @@
 
 import type { Peer, PeerEvents, SessionDescription, Voice } from "../audio.js";
 import { describe, type Logger } from "../log.js";
+import type { IceServer } from "../wire.js";
 
 export interface W3cTrack {
   readonly kind: string;
@@ -34,7 +35,10 @@ export interface W3cPeerConnection {
   close(): void;
 }
 
-export type W3cPeerConnectionConstructor = new (configuration: { iceServers: { urls: string }[] }) => W3cPeerConnection;
+/** Takes `RTCIceServer`s: the URLs of one STUN or TURN server, and the credentials a TURN server takes. */
+export type W3cPeerConnectionConstructor = new (configuration: {
+  iceServers: { urls: string[]; username?: string; credential?: string }[];
+}) => W3cPeerConnection;
 
 /** The device's audio on one peer connection. */
 export interface AudioBridge {
@@ -67,12 +71,13 @@ export class W3cPeer implements Peer {
     Connection: W3cPeerConnectionConstructor,
     { audio, video = null }: PeerMedia,
     events: PeerEvents,
-    /** STUN/TURN URLs, only needed beyond the local network. */
-    iceServers: readonly string[],
+    /** The ICE servers the core gave last (R1), and only them. */
+    ice: readonly IceServer[],
     private readonly logger: Logger,
     private readonly gatherTimeoutMs = 3000,
   ) {
-    this.pc = new Connection({ iceServers: iceServers.map((urls) => ({ urls })) });
+    // The core's servers as they came, in the mutable shape `RTCConfiguration` takes.
+    this.pc = new Connection({ iceServers: ice.map((server) => ({ ...server, urls: [...server.urls] })) });
     if (video !== null) this.pc.addTrack(video);
     const track = audio?.outgoing() ?? null;
     if (audio !== null && track === null) this.pc.addTransceiver("audio", { direction: "sendrecv" });

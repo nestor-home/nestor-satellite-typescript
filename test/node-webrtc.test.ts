@@ -229,14 +229,23 @@ describe("in Node", () => {
 });
 
 describe("over the real @roamhq/wrtc", () => {
-  it("carries audio both ways with a core peer, and nothing else", async () => {
+  it("carries audio both ways with a core peer through the ICE servers it gave, and nothing else", async () => {
     const wrtc = await loadWrtc();
     const sink = new RecordingSink();
     const webrtc = nodeVoice({ source: new SilenceSource(), sink });
     await webrtc.open({ capture: true, playback: true });
     const log: string[] = [];
     const events: PeerEvents = { onClosed: (reason) => log.push(`closed: ${reason}`), onAudio: () => {} };
-    const peer = await webrtc.createPeer(events);
+    // The core's servers, a TURN server's credentials and transports included: none answers here, the host path wins.
+    const ice = [
+      { urls: ["stun:127.0.0.1:9"] },
+      {
+        urls: ["turn:127.0.0.1:9?transport=udp", "turns:127.0.0.1:9?transport=tcp"],
+        username: "1760000000:salon",
+        credential: "c2Vj",
+      },
+    ];
+    const peer = await webrtc.createPeer(events, ice);
 
     // The core: answers the offer, sends a tone, listens.
     const core = new wrtc.RTCPeerConnection({ iceServers: [] }) as W3cPeerConnection & {

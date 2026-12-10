@@ -7,6 +7,7 @@ import {
   type AudioElementLike,
   browserSpeech,
   browserVoice,
+  type W3cPeerConnectionConstructor,
   type W3cTrack,
   type W3cTrackEvent,
   webAudioSpeaker,
@@ -35,7 +36,7 @@ class Connection {
   remote: { sdp: string; type: string } | null = null;
   closed = false;
 
-  constructor(readonly configuration: { iceServers: { urls: string }[] }) {
+  constructor(readonly configuration: ConstructorParameters<W3cPeerConnectionConstructor>[0]) {
     Connection.last = this;
   }
   addTrack(track: W3cTrack) {
@@ -196,9 +197,9 @@ afterEach(() => {
 });
 
 describe("in a browser", () => {
-  it("sends what the gate passes of the microphone, audio only, once every ICE candidate is gathered", async () => {
+  it("sends what the gate passes of the microphone, audio only, through the ICE servers given, once every candidate is gathered", async () => {
     browser();
-    const voice = browserVoice({ element, iceServers: ["stun:stun.example:3478"] });
+    const voice = browserVoice({ element });
     expect([voice.capture, voice.playback]).toEqual([true, true]);
     const { gate, stop } = await listening(voice);
     const node = GateNode.last as GateNode;
@@ -208,9 +209,13 @@ describe("in a browser", () => {
     expect(gate.heard).toBe(1);
     expect(node.posted).toEqual([new Int16Array(960).fill(7)]); // the gate's frame goes out, not the microphone's
     await voice.open({ capture: true, playback: true });
-    const peer = await voice.createPeer(events());
+    const ice = [
+      { urls: ["stun:turn.example:3478"] },
+      { urls: ["turn:turn.example:3478?transport=udp"], username: "1760000000:salon", credential: "c2Vj" },
+    ];
+    const peer = await voice.createPeer(events(), ice);
     const pc = Connection.last as Connection;
-    expect(pc.configuration).toEqual({ iceServers: [{ urls: "stun:stun.example:3478" }] });
+    expect(pc.configuration).toEqual({ iceServers: ice }); // the TURN server's credentials included
     expect(pc.tracks).toEqual([context.gated]);
     expect(await peer.offer()).toEqual({ sdp: "v=0 no candidates yet + candidates", type: "offer" });
     await peer.accept({ sdp: "answer", type: "answer" });
@@ -231,7 +236,7 @@ describe("in a browser", () => {
     const voice = browserVoice();
     await voice.open({ capture: false, playback: false });
     const seen = events();
-    const peer = await voice.createPeer(seen);
+    const peer = await voice.createPeer(seen, []);
     const pc = Connection.last as Connection;
     pc.connectionState = "failed";
     pc.onconnectionstatechange?.({});
@@ -246,7 +251,7 @@ describe("in a browser", () => {
     const voice = browserVoice();
     const { stop } = await listening(voice);
     await voice.open({ capture: false, playback: true });
-    await voice.createPeer(events());
+    await voice.createPeer(events(), []);
     expect((Connection.last as Connection).tracks).toEqual([]);
     expect((Connection.last as Connection).transceivers).toEqual(["audio"]);
     await stop();
@@ -259,7 +264,7 @@ describe("in a browser", () => {
     const node = GateNode.last as GateNode;
     await voice.open({ capture: true, playback: true });
     const seen = events();
-    const peer = await voice.createPeer(seen);
+    const peer = await voice.createPeer(seen, []);
     const stream = { id: "remote" };
     (Connection.last as Connection).ontrack?.({ track: new Track(), streams: [stream] });
     expect(element.srcObject).toBe(stream);
@@ -314,7 +319,7 @@ describe("in a browser", () => {
     browser();
     const voice = browserVoice();
     await voice.open({ capture: true, playback: true }); // a person has not allowed the microphone yet
-    await voice.createPeer(events());
+    await voice.createPeer(events(), []);
     const context = GateContext.last as GateContext;
     expect((Connection.last as Connection).tracks).toEqual([context.gated]);
     expect(context.inputs).toEqual([]); // nothing of the room feeds it
@@ -360,15 +365,19 @@ describe("the browser's camera", () => {
     const voice = browserVoice({ element });
     const { stop } = await listening(voice);
     await voice.open({ capture: true, playback: true });
-    const peer = await camera.createPeer(events(), voice);
+    const peer = await camera.createPeer(events(), voice, []);
     expect((Connection.last as Connection).tracks).toEqual([lens, (GateContext.last as GateContext).gated]);
     await peer.close();
     await stop();
     await camera.close();
     expect(lens.stopped).toBe(true);
     await camera.open();
-    await camera.createPeer(events(), null);
+    const ice = [
+      { urls: ["turns:turn.example:5349?transport=tcp"], username: "1760000000:entree", credential: "c2Vj" },
+    ];
+    await camera.createPeer(events(), null, ice);
     expect((Connection.last as Connection).tracks).toEqual([lens]); // watching carries no sound of the room
+    expect((Connection.last as Connection).configuration).toEqual({ iceServers: ice });
   });
 
   it("fails clearly when the camera cannot open", async () => {

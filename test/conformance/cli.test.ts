@@ -33,10 +33,14 @@ it("the Node CLI, a speaker that also writes, without a body, is conformant", as
   expect(output).toContain("PASS  offers no audio when audio is not allowed (A1)");
   expect(output).toContain("PASS  opens no media connection unless asked (M1)");
   expect(output).toContain("PASS  sends its microphone in a call (M1)");
-  expect(output).toContain("PASS  ends the session by itself after 3 s (M2)");
+  expect(output).toContain("PASS  ends the session by itself after 8 s (M2)");
   expect(output).toContain("PASS  pairs with the enrollment code of NESTOR_PAIRING_URI, no code typed (P3, P4)");
   expect(output).toContain("PASS  presents a refused enrollment code (used) only once (P5)");
   expect(output).toContain("PASS  waits for Retry-After when rate-limited (P6)");
+  expect(output).toContain(
+    "PASS  gathers its WebRTC candidates with the servers the core gave it last, with its own credentials (R1)",
+  );
+  expect(output).toContain("PASS  makes its voice again with the servers of intent.ice while it rests (R1)");
   expect(output, output).toMatch(/^conformant: \d+ checks passed$/m);
   expect(code, output).toBe(0);
 });

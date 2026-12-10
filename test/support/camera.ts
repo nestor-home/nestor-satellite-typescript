@@ -1,6 +1,6 @@
 /** A camera whose sessions the fake core answers: it counts when it is switched on and off. */
 
-import type { Camera, PeerEvents, Voice } from "../../src/index.js";
+import type { Camera, IceServer, PeerEvents, Voice } from "../../src/index.js";
 import { FakePeer } from "./audio.js";
 
 /** The start of a JPEG, which is all the core checks of a still picture here. */
@@ -29,9 +29,9 @@ export class FakeCamera implements Camera {
     return PICTURE;
   }
 
-  createPeer(events: PeerEvents, call: Voice | null): FakePeer {
+  createPeer(events: PeerEvents, call: Voice | null, ice: readonly IceServer[]): FakePeer {
     if (!this.on) throw new Error("the camera is off");
-    const peer = new FakePeer(events);
+    const peer = new FakePeer(events, ice);
     this.peers.push({ peer, call });
     return peer;
   }

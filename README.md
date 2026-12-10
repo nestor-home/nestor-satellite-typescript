@@ -144,6 +144,13 @@ const satellite = new Satellite({
 
 Nestor lets a device film only over TLS (`https://`), or on Nestor's machine.
 
+Only Nestor says how to reach it live (rule R1): every new audio or media connection uses exactly the
+STUN and TURN servers Nestor gave last, in `welcome` and then in `intent.ice` before its TURN
+credentials expire, credentials included. When new servers come, the voice connection is made again
+with them as soon as the device is asleep and nothing occupies it (no call, view, picture or tool),
+never during a conversation; a media session keeps its own until it ends. There is no option to set
+them on the device: a network that needs a relay is set up once, in Nestor.
+
 A device can offer the assistant tools of its own (declares `device.tools`): what it can do beyond
 talking, offered to the model only in the conversations held through it. Each tool has a name, a
 description for the model, the JSON Schema of its arguments, whether it only reads the world or

@@ -18,6 +18,10 @@ it.skipIf(noChromium)("a headless Chromium tab that talks aloud is conformant", 
   expect(output).toContain("PASS  sends its microphone in a call (M1)");
   expect(output).toContain("PASS  ends the session when told (M2)");
   expect(output).toContain("PASS  pairs with the enrollment code of NESTOR_PAIRING_URI, no code typed (P3, P4)");
+  expect(output).toContain(
+    "PASS  gathers its WebRTC candidates with the servers the core gave it last, with its own credentials (R1)",
+  );
+  expect(output).toContain("PASS  makes its voice again with the servers of intent.ice while it rests (R1)");
   expect(output, output).toMatch(/^conformant: \d+ checks passed$/m);
   expect(code, output).toBe(0);
 });

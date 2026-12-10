@@ -24,6 +24,7 @@ import type { Messages } from "../i18n.js";
 import { describe, type Logger, quietLogger } from "../log.js";
 import { BundledVoice, resample } from "../voice/spoken.js";
 import { type AudioBridge, W3cPeer, type W3cPeerConnectionConstructor, type W3cTrack } from "../voice/w3c.js";
+import type { IceServer } from "../wire.js";
 import { type AudioSink, type AudioSource, DiscardSink, SilenceSource } from "./audio.js";
 import { sinkSpeaker } from "./voice.js";
 
@@ -55,8 +56,6 @@ export interface NodeVoiceOptions {
   readonly sink?: AudioSink;
   /** The WebRTC library (default: `import("@roamhq/wrtc")`). */
   readonly wrtc?: WrtcModule | (() => Promise<WrtcModule>);
-  /** STUN/TURN URLs, only needed beyond the local network. */
-  readonly iceServers?: readonly string[];
   readonly logger?: Logger;
 }
 
@@ -177,17 +176,11 @@ class NodeVoice implements Voice, AudioBridge {
     });
   }
 
-  createPeer(events: PeerEvents): Peer {
+  createPeer(events: PeerEvents, ice: readonly IceServer[]): Peer {
     if (this.wrtc === null) throw new Error("open the voice before creating a peer");
     if (this.failure !== null) throw new Error(this.failure);
     this.failed = events.onClosed;
-    return new W3cPeer(
-      this.wrtc.RTCPeerConnection,
-      { audio: this },
-      events,
-      this.options.iceServers ?? [],
-      this.logger,
-    );
+    return new W3cPeer(this.wrtc.RTCPeerConnection, { audio: this }, events, ice, this.logger);
   }
 
   async close(): Promise<void> {
