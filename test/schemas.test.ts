@@ -30,13 +30,11 @@ function load(folder: URL): Record<string, Schema> {
 }
 
 const schemas = load(COPY);
-// `strictRequired` and `strictTypes` off: the server's schemas require a field in an `if`/`then` branch (a wake by word
-// has its word), and test an `if` on a field typed outside it (a server with a TURN URL has its credentials).
+// `strictRequired` off: the server's schemas require a field in an `if`/`then` branch (a wake by word has its word).
 const ajv = new Ajv2020({
   strict: true,
   strictTuples: false,
   strictRequired: false,
-  strictTypes: false,
   allErrors: true,
 });
 ajv.addKeyword("x-protocol").addKeyword("x-direction");
