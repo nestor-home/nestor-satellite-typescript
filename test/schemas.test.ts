@@ -11,6 +11,7 @@ import {
   EXPRESSIONS,
   IDENTIFY,
   Manifest,
+  MEANINGS,
   PAIRING_METHODS,
   PERSON_DETECTION,
   RISKS,
@@ -62,6 +63,7 @@ it("knows every value the core may send", () => {
   };
   expect(field("intent.behavior.json", "behavior")).toEqual({ enum: [...BEHAVIORS] });
   expect(field("intent.expression.json", "expression")).toEqual({ enum: [...EXPRESSIONS] });
+  expect(field("intent.acknowledge.json", "meaning")).toEqual({ enum: [...MEANINGS] });
   const manifest = schemas["manifest.json"]?.properties as Record<string, { items: Json }> | undefined;
   expect(manifest?.pairing_methods?.items).toEqual({ enum: [...PAIRING_METHODS] });
   const error = schemas["pairing.error.json"]?.properties as Record<string, unknown> | undefined;
@@ -205,7 +207,9 @@ describe("what the schema allows the core to send, the SDK reads", () => {
     { type: "intent.listen", id: "m-14", at, payload: {} },
     { type: "intent.sleep", id: "m-15", at, payload: { reason: "ended" } },
     { type: "intent.sleep", id: "m-16", at, payload: { reason: "no_speech" } },
-    { type: "intent.acknowledge", id: "m-19", at, payload: {} },
+    { type: "intent.acknowledge", id: "m-19", at, payload: { meaning: "heard" } },
+    { type: "intent.acknowledge", id: "m-23", at, payload: { meaning: "done" } },
+    { type: "intent.acknowledge", id: "m-24", at, payload: { meaning: "failed" } },
     {
       type: "intent.tool.call",
       id: "m-20",

@@ -17,6 +17,7 @@
 
 import type { Messages } from "./i18n.js";
 import type { Logger } from "./log.js";
+import type { Meaning } from "./protocol.js";
 import type { IceServer } from "./wire.js";
 
 export interface SessionDescription {
@@ -83,7 +84,7 @@ export interface Voice {
   close(): Promise<void>;
   /**
    * Play everything from now on at `level`, 0 (silence) to 100 (as it is): the core's voice, a call, the bundled
-   * voice and its chime, all through the one way the voice plays. The satellite sets it (the `volume` tool).
+   * voice and its sounds, all through the one way the voice plays. The satellite sets it (the `volume` tool).
    */
   setVolume(level: number): void;
 }
@@ -130,17 +131,20 @@ export class VoiceHold {
 export type RecordedSentence = "core-unreachable-speech";
 
 /**
- * What says something aloud by itself, from recorded clips (`BundledVoice`), or chimes: the next one cuts the one
- * being played.
+ * What says something aloud by itself, from recorded clips (`BundledVoice`), or plays a sound without words: the next
+ * one cuts the one being played.
  */
 export interface RecordedVoice {
   /** Say a device code. */
   sayCode(code: string): void;
   /** Say one of the recorded sentences. */
   say(sentence: RecordedSentence): void;
-  /** Play the short chime that says a quick action succeeded (`intent.acknowledge`). */
-  chime(): void;
-  /** Whether something is being said. */
+  /**
+   * Play the short sound of an `intent.acknowledge`, never words: a soft cue for `heard`, a chime for `done`, a low
+   * tone for `failed`. It cuts the sound being played, never words being said: then it plays nothing.
+   */
+  cue(meaning: Meaning): void;
+  /** Whether something is being played: words or a sound. */
   readonly speaking: boolean;
   stop(): void;
 }

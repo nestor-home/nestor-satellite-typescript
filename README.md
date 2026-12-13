@@ -55,7 +55,7 @@ const satellite = new Satellite({
   body: {
     // what occupies the device: voice (awake), call, live, snapshot, tool; empty when it rests
     engaged: (uses) => (talk.dataset.awake = String(uses.has("voice"))),
-    acknowledge: () => flash(), // a quick action succeeded; the SDK also plays a short chime
+    acknowledge: (meaning) => flash(meaning), // heard, done or failed; the SDK also plays a short sound for it
   },
 });
 start.onclick = () => satellite.run(); // a click: browsers only play sound after a gesture
@@ -178,8 +178,8 @@ const satellite = new Satellite({
 
 A device with a speaker also offers the SDK's own `volume` tool, declared by itself (an application's tool
 cannot take that name): the assistant turns the sound up or down by 15, or sets it from 0 to 100, and hears
-"The volume is now <n>.". The level is a gain on everything the device plays (Nestor's voice, a call, the chime,
-the recorded voice): 100 by default, the sound as it is; 0 is silence. It is kept in the `TokenStore` beside the
+"The volume is now <n>.". The level is a gain on everything the device plays (Nestor's voice, a call, the
+acknowledgement's sounds, the recorded voice): 100 by default, the sound as it is; 0 is silence. It is kept in the `TokenStore` beside the
 token, so a restarted device plays at the level it had. The application reads it and sets it too, for a hardware
 button or a slider:
 
@@ -190,9 +190,17 @@ volumeUp.onclick = () => satellite.setVolume((satellite.volume ?? 100) + 15); //
 `body.engaged` hears the whole set of what occupies the device each time it changes: awake for the
 assistant (`voice`), a `call`, a `live` view, a `snapshot` being taken, a `tool` call running. A robot
 raises its head while the set is not empty. A device with a speaker or `expression.emotion` declares
-`device.acknowledge` by itself, and `body.acknowledge` hears that a quick action succeeded
-(a light turned on): show it briefly, no words; a device with a speaker also plays the bundled chime,
-unless the recorded voice is speaking or a call is open (it never cuts nor garbles anything).
+`device.acknowledge` by itself, and `body.acknowledge` hears what the assistant makes of a turn, to show
+briefly and without a word: `heard`, it heard and is at work (it may come again when the answer is slow);
+`done`, a quick action asked aloud was done and nothing will be said (a light turned on); `failed`, it could
+not answer and no words will come. A device with a speaker also plays a short sound for each: a soft cue,
+a chime, a low tone. It never plays over the recorded voice's words nor into a call, so it cuts and garbles
+nothing. `cues` chooses the meanings that make a sound (all by default): leave `heard` out for a device that
+stays silent while the assistant works.
+
+```ts
+const satellite = new Satellite({ ...options, voice: browserVoice(), cues: ["done", "failed"] });
+```
 
 A device that can update its own software gives an `updater` (declares `device.update`): it finds
 newer versions at the software's own source and installs them, and Nestor's admin asks it to. The
@@ -200,7 +208,7 @@ manifest names that software (`software`, this SDK by default; a driver publishe
 names it).
 
 The recorded voice that says device codes, and that Nestor cannot be reached, is shared under CC BY 4.0, and
-the acknowledgement's chime is CC0: see [`voice/LICENSE`](voice/LICENSE).
+the acknowledgement's sounds are CC0: see [`voice/LICENSE`](voice/LICENSE).
 
 ## Development
 

@@ -128,7 +128,7 @@ describe("in Node", () => {
     const voice = new Int16Array(480).fill(2000); // 10 ms of the core's voice, mono at 48 kHz
     const frames = setInterval(() => sinks[0]?.ondata?.({ samples: voice, sampleRate: 48_000 }), 10);
     try {
-      recorded?.chime();
+      recorded?.cue("done");
       await until(() => recorded?.speaking === false && sink.chunks.length > 40, 5000);
     } finally {
       clearInterval(frames);

@@ -47,7 +47,7 @@ src/              the core: runs anywhere, imports no platform API and no WebRTC
 │                 household's wake word (W7: welcome.wake, intent.wake_word, its model checked), QrScanner port
 ├── voice/        @nestor-home/satellite/voice: browserVoice (getUserMedia, an <audio> element), W3cPeer over
 │                 any RTCPeerConnection (the gate in an AudioWorklet), BundledVoice (the device code,
-│                 "Nestor cannot be reached" and the acknowledgement's chime, from the clips),
+│                 "Nestor cannot be reached" and the acknowledgement's sounds, from the clips),
 │                 webAudioSpeaker, browserSpeech
 ├── video/        @nestor-home/satellite/video: browserCamera (getUserMedia), patternCamera (a canvas),
 │                 browsers only; stills as JPEG through a canvas
@@ -116,7 +116,8 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     `cp -R ../nestor-satellite-python/src/nestor_satellite/voice/. voice/`). The
     sentences are `device-code-speech` and `core-unreachable-speech` (one clip); cutting the first into clips follows the Python SDK's algorithm
     exactly. Changing that sentence means recording its clips again (`scripts/voice.py` there). The sounds
-    without words (`sounds` in `index.json`: `acknowledge`, the chime of `intent.acknowledge`) are synthesised
+    without words (`sounds` in `index.json`: `heard`, `done` and `failed`, one for each meaning of
+    `intent.acknowledge`) are synthesised
     by the same script.
 11. **Media sessions keep M1 to M6 in the SDK** (`media.ts`): a connection only for an
     `intent.media.open` of the link and what `welcome` allowed, an end at `close`, `max_s` and when the
@@ -146,8 +147,10 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     the handler really ends) or when the link ends (nothing sent then). `Body.engaged` hears the whole set
     of uses (`voice`, `call`, `live`, `snapshot`, `tool`) only when it changes; the SDK counts them, a
     driver never declares them. `device.acknowledge` is declared by the SDK when the device can show an
-    acknowledgement (a speaker, or `expression.emotion`); `intent.acknowledge` goes to the body and, with
-    `audio.playback` allowed, plays the bundled chime, never while the recorded voice speaks or a call is open; in Node it is laid
+    acknowledgement (a speaker, or `expression.emotion`); `intent.acknowledge` goes to the body with its `meaning`
+    and, with `audio.playback` allowed and the meaning in `cues` (all by default), plays its bundled sound (a soft
+    cue for `heard`, a chime for `done`, a low tone for `failed`, never words), cutting the sound before it but never
+    the recorded voice's words nor a call; in Node it is laid
     over the core's frames as they arrive (one writer on the sink), in a browser Web Audio mixes it with
     the core's voice. A device with a speaker offers the SDK's own `volume` tool (`volume.ts`), never an
     application's tool of that name: `up`/`down` by 15, or `set` 0 to 100, a linear gain the voice applies on all

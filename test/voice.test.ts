@@ -5,7 +5,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { LOCALES, Messages } from "../src/index.js";
+import { LOCALES, MEANINGS, Messages } from "../src/index.js";
 import { AHEAD_MS, announcement, BundledVoice, decodeWav, type Step, type VoiceIndex } from "../src/voice/index.js";
 import { FakeClock, RecordingSpeaker } from "./support/voice.js";
 
@@ -62,6 +62,27 @@ describe("the clips", () => {
         expect(Math.max(...wav.samples.map(Math.abs)), path).toBeGreaterThan(1000);
       }
     }
+  });
+
+  it("have a short sound for each meaning of an acknowledgement: a soft cue, a chime, a lower tone", () => {
+    const sounds = Object.fromEntries(
+      MEANINGS.map((meaning) => [meaning, decodeWav(readFileSync(new URL(INDEX.sounds[meaning], COPY)))]),
+    );
+    const loudest = (samples: Int16Array) => Math.max(...samples.map(Math.abs));
+    /** Its pitch, roughly: how often it crosses zero, per second. */
+    const crossings = ({ samples, sampleRate }: { samples: Int16Array; sampleRate: number }) =>
+      (samples.filter((sample, i) => i > 0 && Math.sign(sample) !== Math.sign(samples[i - 1] ?? 0)).length *
+        sampleRate) /
+      samples.length;
+    for (const [meaning, wav] of Object.entries(sounds)) {
+      expect(wav.sampleRate, meaning).toBe(INDEX.sample_rate);
+      expect(wav.samples.length, meaning).toBeLessThan(INDEX.sample_rate / 2); // a short sound, not words
+      expect(loudest(wav.samples), meaning).toBeGreaterThan(1000);
+    }
+    const { heard, done, failed } = sounds as Record<(typeof MEANINGS)[number], ReturnType<typeof decodeWav>>;
+    expect(loudest(heard.samples)).toBeLessThan(loudest(done.samples) * 0.75); // softer than the chime
+    expect(heard.samples.length).toBeLessThan(done.samples.length);
+    expect(crossings(failed)).toBeLessThan(crossings(done) / 2); // lower: never mistaken for the chime
   });
 
   it("refuse what is not a WAV", () => {
@@ -138,6 +159,31 @@ describe("the bundled voice", () => {
     expect(warn).not.toHaveBeenCalled();
     const clip = Object.entries(INDEX.languages[locale] ?? {}).find(([text]) => text.includes("Nestor"))?.[1];
     expect(speaker.samples).toBe(decodeWav(readFileSync(new URL(clip ?? "", COPY))).samples.length);
+  });
+
+  it("plays the sound of an acknowledgement's meaning, cutting the sound before it, never words", async () => {
+    const clock = new FakeClock();
+    const speaker = new RecordingSpeaker(16_000, clock);
+    const voice = new BundledVoice(speaker, new Messages("en"), { clock });
+    const sound = (meaning: (typeof MEANINGS)[number]) =>
+      decodeWav(readFileSync(new URL(INDEX.sounds[meaning], COPY))).samples;
+    voice.cue("failed");
+    await voice.finished();
+    expect(speaker.audio()).toEqual(sound("failed"));
+
+    voice.sayCode("042137");
+    await vi.waitUntil(() => speaker.samples > sound("failed").length);
+    voice.cue("done"); // over the code: nothing
+    await voice.finished();
+    expect(speaker.flushes).toBe(0);
+    expect(speaker.samples).toBe(sound("failed").length + expected("042137", "en", 16_000));
+
+    const before = speaker.samples;
+    voice.cue("heard");
+    voice.cue("done"); // the chime comes right after the cue: it plays, whole
+    await voice.finished();
+    expect(speaker.flushes).toBe(1);
+    expect(speaker.audio().slice(before)).toEqual(sound("done"));
   });
 
   it("logs a clip it cannot load, and says nothing", async () => {

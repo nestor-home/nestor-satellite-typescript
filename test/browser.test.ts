@@ -287,7 +287,7 @@ describe("in a browser", () => {
       const voice = browserVoice({ element, speaker });
       voice.setVolume(level);
       const recorded = voice.recorded?.(new Messages("en"), quietLogger);
-      recorded?.chime();
+      recorded?.cue("done");
       await until(() => speaker.samples > 0 && recorded?.speaking === false);
       return { voice, peak: speaker.audio().reduce((loudest, sample) => Math.max(loudest, Math.abs(sample)), 0) };
     };

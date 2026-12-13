@@ -114,6 +114,10 @@ describe("reading the core", () => {
       session: "s-1",
     });
     expect(wire.parse(of("intent.media.snapshot", {})).message).toEqual({ type: "intent.media.snapshot" });
+    expect(wire.parse(of("intent.acknowledge", { meaning: "failed" })).message).toEqual({
+      type: "intent.acknowledge",
+      meaning: "failed",
+    });
     const wake = { word: "Nestor", variants: [], sensitivity: 0.5 }; // no model: the field is absent
     expect(wire.parse(of("welcome", { device_id: "a", room: "r", capabilities: [], wake })).message).toMatchObject({
       wake,
@@ -171,6 +175,9 @@ describe("reading the core", () => {
     ["capabilities that are not strings", of("welcome", { device_id: "a", room: "r", capabilities: [1] })],
     ["a welcome without its room", of("welcome", { device_id: "a", capabilities: [] })],
     ["an identify with a payload", of("intent.identify", { seconds: 3 })],
+    ["an acknowledgement without its meaning", of("intent.acknowledge", {})],
+    ["an unknown meaning", of("intent.acknowledge", { meaning: "maybe" })],
+    ["an extra acknowledgement field", of("intent.acknowledge", { meaning: "done", loud: true })],
     ["empty text", of("intent.text", { text: "" })],
     ["text too long", of("intent.text", { text: "a".repeat(16_001) })],
     ["a final that is not a boolean", of("intent.text", { text: "ok", final: "yes" })],
