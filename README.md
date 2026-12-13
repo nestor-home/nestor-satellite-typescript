@@ -117,7 +117,7 @@ In Node, the machine's microphone and speaker, with nothing to write (`--text` t
 terminal too, `--no-voice` for the terminal alone). With `sherpa-onnx` installed next to it, the
 household's word wakes it (`--wake-word`, `--wake-variants "<a>,<b>"` and `--wake-sensitivity 0..1`
 until Nestor gives it, `--keywords-model` for another model);
-`--enter-to-talk` wakes it with Enter:
+`--enter-to-talk` wakes it with Enter, and `--no-heard-cue` keeps it silent while Nestor works on a request:
 
 ```bash
 npm install -g @nestor-home/satellite sherpa-onnx
@@ -196,7 +196,7 @@ briefly and without a word: `heard`, it heard and is at work (it may come again 
 not answer and no words will come. A device with a speaker also plays a short sound for each: a soft cue,
 a chime, a low tone. It never plays over the recorded voice's words nor into a call, so it cuts and garbles
 nothing. `cues` chooses the meanings that make a sound (all by default): leave `heard` out for a device that
-stays silent while the assistant works.
+stays silent while the assistant works (`--no-heard-cue` on the command line).
 
 ```ts
 const satellite = new Satellite({ ...options, voice: browserVoice(), cues: ["done", "failed"] });
