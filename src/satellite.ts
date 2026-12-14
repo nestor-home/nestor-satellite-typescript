@@ -757,7 +757,7 @@ export class Satellite {
       },
       acknowledge: (meaning) => {
         if (!(this.options.cues ?? MEANINGS).includes(meaning)) return;
-        // Never into a call, and the recorded voice never plays it over its words: the sound garbles nothing.
+        // Never into a call, and the recorded voice never plays it over its words: the sound cuts no words.
         if (!this.engagement.uses.has("call") && this.allows(AUDIO_PLAYBACK)) this.recorded?.cue(meaning);
       },
     });

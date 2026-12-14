@@ -194,9 +194,9 @@ raises its head while the set is not empty. A device with a speaker or `expressi
 briefly and without a word: `heard`, it heard and is at work (it may come again when the answer is slow);
 `done`, a quick action asked aloud was done and nothing will be said (a light turned on); `failed`, it could
 not answer and no words will come. A device with a speaker also plays a short sound for each: a soft cue,
-a chime, a low tone. It never plays over the recorded voice's words nor into a call, so it cuts and garbles
-nothing. `cues` chooses the meanings that make a sound (all by default): leave `heard` out for a device that
-stays silent while the assistant works (`--no-heard-cue` on the command line).
+a chime, a low tone. It never plays over the recorded voice's words nor into a call, and it is mixed with
+Nestor's voice without cutting it. `cues` chooses the meanings that make a sound (all by default): leave
+`heard` out for a device that stays silent while the assistant works (`--no-heard-cue` on the command line).
 
 ```ts
 const satellite = new Satellite({ ...options, voice: browserVoice(), cues: ["done", "failed"] });
