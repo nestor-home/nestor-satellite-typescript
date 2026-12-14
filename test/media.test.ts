@@ -295,7 +295,7 @@ describe("media sessions", () => {
     expect(again.peer).not.toBe(talking.peer);
   });
 
-  it("keep the acknowledgement's sounds out of a call, and let it play after", async () => {
+  it("keep the acknowledgement's sounds out of a call, and let them play after", async () => {
     const speaker = new RecordingSpeaker();
     const running = await start({ camera: undefined, pairing: { pollMs: 5, voice: false } }, speaker);
     const { core } = running;

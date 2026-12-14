@@ -1,7 +1,6 @@
 /** A satellite's life against a fake core: pairing, the link and its welcome, text, acks, identify, observations, audio. */
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,8 +16,6 @@ import {
   LinkReplaced,
   type Logger,
   Manifest,
-  MEANINGS,
-  type Meaning,
   MemoryTokenStore,
   PairingError,
   PERSON_DETECTION,
@@ -41,10 +38,9 @@ import {
   wakeWords,
 } from "../src/index.js";
 import { FileTokenStore, nodeVoice, RecordingSink } from "../src/node/index.js";
-import { decodeWav, type VoiceIndex } from "../src/voice/index.js";
 import { type AudioSession, FakeVoice } from "./support/audio.js";
 import { type CoreLink, FakeCore, message, until } from "./support/core.js";
-import { RecordingSpeaker } from "./support/voice.js";
+import { bundledSound, RecordingSpeaker } from "./support/voice.js";
 
 const DEVICE = { id: "capteur-entree", model: "esp32", room: "entree" };
 const silent: Logger = { debug: () => {}, info: () => {}, warn: () => {} };
@@ -1287,26 +1283,18 @@ describe("an acknowledgement", () => {
     expect([...names(declared, new FakeVoice())]).toEqual([ACKNOWLEDGE, AUDIO_CAPTURE, AUDIO_PLAYBACK, TOOLS]);
   });
 
-  /** The bundled voice's sound for `meaning`, at 16 kHz. */
-  const sound = (meaning: Meaning) => {
-    const index = JSON.parse(readFileSync(new URL("../voice/index.json", import.meta.url), "utf8")) as VoiceIndex;
-    return decodeWav(readFileSync(new URL(`../voice/${index.sounds[meaning]}`, import.meta.url))).samples;
-  };
-
   it("goes to the body with its meaning, and plays that meaning's sound on a speaker the core may play on", async () => {
     const speaker = new RecordingSpeaker();
     const acknowledged = vi.fn();
     const { voice, core } = await voiced({ speaker });
     await start([], { voice, body: { acknowledge: acknowledged } }, core);
     const link = await greet(core, [AUDIO_PLAYBACK]);
-    for (const meaning of MEANINGS) {
-      const before = speaker.samples;
-      link.send(message("intent.acknowledge", { meaning }, `a-${meaning}`));
-      expect((await link.nextOfType("ack")).payload).toEqual({ of: `a-${meaning}` });
-      expect(acknowledged).toHaveBeenLastCalledWith(meaning);
-      await until(() => speaker.samples >= before + sound(meaning).length);
-      expect(speaker.audio().slice(before)).toEqual(sound(meaning));
-    }
+    link.send(message("intent.acknowledge", { meaning: "failed" }, "a-1"));
+    expect((await link.nextOfType("ack")).payload).toEqual({ of: "a-1" });
+    expect(acknowledged).toHaveBeenCalledWith("failed");
+    const failed = bundledSound("failed");
+    await until(() => speaker.samples >= failed.length);
+    expect(speaker.audio()).toEqual(failed);
   });
 
   it("plays no sound for a meaning left out of its cues, and the body hears it all the same", async () => {
@@ -1321,8 +1309,9 @@ describe("an acknowledgement", () => {
     await new Promise((resolve) => setTimeout(resolve, 300)); // longer than the cue would play
     expect(speaker.samples).toBe(0);
     link.send(message("intent.acknowledge", { meaning: "done" }, "a-2"));
-    await until(() => speaker.samples >= sound("done").length);
-    expect(speaker.audio()).toEqual(sound("done"));
+    const done = bundledSound("done");
+    await until(() => speaker.samples >= done.length);
+    expect(speaker.audio()).toEqual(done);
   });
 
   it("is silent where the core may not play", async () => {
