@@ -16,6 +16,8 @@
  * package is installed (`@nestor-home/satellite/keywords`; `--wake-word`, `--wake-variants` and `--wake-sensitivity`
  * until Nestor gives its word), with
  * `--enter-to-talk` by an empty line (another cuts it off), and right after a question Nestor asks aloud.
+ * Its speaker plays a short sound when Nestor acknowledges a turn: a soft cue when it heard and is at work
+ * (`--no-heard-cue` turns it off), a chime when a quick action was done, a low tone when it could not answer.
  */
 
 import { hostname } from "node:os";
@@ -25,7 +27,7 @@ import type { Voice } from "../audio.js";
 import { Messages } from "../i18n.js";
 import { type KeywordWakeWord, keywordWakeWord, loadSherpa } from "../keywords/index.js";
 import { describe, type Logger } from "../log.js";
-import { Manifest, ProtocolError } from "../protocol.js";
+import { Manifest, MEANINGS, type Meaning, ProtocolError } from "../protocol.js";
 import { CapabilityNotAllowed, Satellite } from "../satellite.js";
 import { SDK_VERSION } from "../version.js";
 import { DEFAULT_WAKE_SENSITIVITY, MAX_WAKE_VARIANTS, MAX_WAKE_WORD } from "../wire.js";
@@ -71,6 +73,8 @@ Options:
   --keywords-model <dir> a sherpa-onnx keyword spotting model's folder (default: an English model,
                         downloaded once into ~/.cache/nestor-satellite)
   --enter-to-talk       an empty line wakes it (its microphone goes to Nestor), another cuts it off
+  --no-heard-cue        no soft cue when Nestor heard a request and works on it (the sounds of an
+                        action done and of a failure still play)
   --text                talk in writing too: each line typed is sent, the answers are printed
   --no-voice            no microphone nor speaker (with --text: a terminal satellite)
   --locale <tag>        the language it speaks to people in: en, fr (default: $LC_ALL, $LANG…)
@@ -90,6 +94,8 @@ export interface Arguments {
   readonly text: boolean;
   readonly voice: boolean;
   readonly enterToTalk: boolean;
+  /** The meanings of an acknowledgement the speaker plays a sound for: all, or without `heard` (`--no-heard-cue`). */
+  readonly cues: readonly Meaning[];
   /** The word listened for until the core gives the household's, its variants and sensitivity. */
   readonly wake:
     | { readonly word: string; readonly variants: readonly string[]; readonly sensitivity: number }
@@ -124,6 +130,7 @@ export function parse(argv: readonly string[], env: Environment = process.env): 
       text: { type: "boolean" },
       voice: { type: "boolean" },
       "enter-to-talk": { type: "boolean" },
+      "heard-cue": { type: "boolean" },
       "wake-word": { type: "string" },
       "wake-variants": { type: "string" },
       "wake-sensitivity": { type: "string" },
@@ -155,6 +162,10 @@ export function parse(argv: readonly string[], env: Environment = process.env): 
   const voice = values.voice ?? true;
   const enterToTalk = values["enter-to-talk"] ?? false;
   if (enterToTalk && !voice) throw new UsageError("--enter-to-talk wakes the microphone: it needs the voice");
+  const heardCue = values["heard-cue"] ?? true;
+  if (!heardCue && (!voice || values.output === "none")) {
+    throw new UsageError("--no-heard-cue silences a sound of the speaker: it needs the voice and an output");
+  }
   const keywordsModel = values["keywords-model"];
   if (!voice && (values["wake-word"] !== undefined || keywordsModel !== undefined)) {
     throw new UsageError("a wake word listens to the microphone: it needs the voice");
@@ -172,6 +183,7 @@ export function parse(argv: readonly string[], env: Environment = process.env): 
     text: values.text ?? false,
     voice,
     enterToTalk,
+    cues: heardCue ? MEANINGS : MEANINGS.filter((meaning) => meaning !== "heard"),
     wake,
     keywordsModel,
     enrollment: provisioning?.enrollment,
@@ -246,6 +258,7 @@ export function build(
     ...(wakeWord === undefined ? {} : { wakeWord }),
     ...(wakeWord === undefined || args.wake === undefined ? {} : { listenFor: args.wake }),
     ...(args.text ? { text: { input: true, display: (text: string) => show(text) } } : {}),
+    cues: args.cues,
     // The device code is said on the speaker with the bundled voice (unless --output none or
     // --no-voice) and logged; the terminal is not a screen a person looks at while pairing. No
     // camera either, so no enrollment.qr.

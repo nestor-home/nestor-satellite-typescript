@@ -41,8 +41,9 @@
  *
  * `tools` declare `device.tools`: the assistant can call them in the conversations held through the device, and the
  * satellite answers each call (`./tools.ts`). Whatever occupies the device (awake, a call, a live view, a still
- * picture, a tool call) is told to the body as one set (`Body.engaged`); `intent.acknowledge` goes to the body and,
- * with a speaker, plays the bundled chime. A device with a speaker also offers the SDK's own `volume` tool
+ * picture, a tool call) is told to the body as one set (`Body.engaged`); `intent.acknowledge` goes to the body with
+ * its meaning and, with a speaker, plays the bundled voice's sound for each meaning in `cues` (by default all: a soft
+ * cue when heard, a chime when done, a low tone when it failed). A device with a speaker also offers the SDK's own `volume` tool
  * (`./volume.ts`): the level the assistant or the application (`setVolume`) sets is kept in the `TokenStore`.
  *
  * An `updater` declares `device.update`: once welcomed with it allowed, the satellite says where its
@@ -80,7 +81,9 @@ import {
   EXPRESSION,
   IDENTIFY,
   Manifest,
+  MEANINGS,
   MEDIA_INDICATOR,
+  type Meaning,
   PAIRING_METHODS,
   type PairingMethod,
   PERSON_DETECTION,
@@ -247,6 +250,11 @@ export interface SatelliteOptions {
    * offered by a device with a speaker: an application's tool cannot take that name.
    */
   readonly tools?: readonly Tool[];
+  /**
+   * The meanings of `intent.acknowledge` a speaker plays a short sound for: all by default. Leave `heard` out for a
+   * device that stays silent while the assistant works. The body hears every meaning all the same.
+   */
+  readonly cues?: readonly Meaning[];
   /** The language of what the device says to people (`fr`, `en-GB`…); by default the platform's. */
   readonly locale?: string | readonly string[];
   /** First and longest delay between attempts (link and audio). */
@@ -273,7 +281,7 @@ const PROVIDED = [
   [VIDEO_CAPTURE, "a camera"],
   [MEDIA_INDICATOR, "an onMedia callback"],
   [TOOLS, "tools, or a voice with a speaker (the volume)"],
-  [ACKNOWLEDGE, `a voice with a speaker (the chime) or ${EXPRESSION} (a nod)`],
+  [ACKNOWLEDGE, `a voice with a speaker (its sounds) or ${EXPRESSION} (a gesture)`],
 ] as const;
 
 /** What a driver gives a satellite, from which its capabilities follow. */
@@ -320,7 +328,7 @@ export function providedCapabilities(manifest: Manifest, given: Provided = {}): 
     [VIDEO_CAPTURE]: given.camera !== undefined,
     [MEDIA_INDICATOR]: given.onMedia !== undefined,
     [TOOLS]: tools.length > 0,
-    // The SDK handles it whenever it can show it: the chime on a speaker, or a body that expresses.
+    // The SDK handles it whenever it can show it: a sound on a speaker, or a body that expresses.
     [ACKNOWLEDGE]: voice?.playback === true || manifest.has(EXPRESSION),
   };
   const added = [];
@@ -747,10 +755,10 @@ export class Satellite {
         const allowed = this.allows(TOOLS);
         void Promise.resolve().then(() => this.tools.call(intent, send, link.signal, allowed)); // after the ack
       },
-      acknowledge: () => {
-        // Never over the recorded voice, nor into a call: the chime cuts and garbles nothing.
-        const free = this.recorded?.speaking === false && !this.engagement.uses.has("call");
-        if (free && this.allows(AUDIO_PLAYBACK)) this.recorded?.chime();
+      acknowledge: (meaning) => {
+        if (!(this.options.cues ?? MEANINGS).includes(meaning)) return;
+        // Never into a call, and the recorded voice never plays it over its words: the sound cuts no words.
+        if (!this.engagement.uses.has("call") && this.allows(AUDIO_PLAYBACK)) this.recorded?.cue(meaning);
       },
     });
     socket.onopen = () => {
