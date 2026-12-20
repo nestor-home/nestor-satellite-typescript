@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.12.0](https://github.com/nestor-home/nestor-satellite-typescript/compare/v0.11.1...v0.12.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* acknowledgements carry their meaning ([#107](https://github.com/nestor-home/nestor-satellite-typescript/issues/107))
+
+### Features
+
+* acknowledgements carry their meaning ([#107](https://github.com/nestor-home/nestor-satellite-typescript/issues/107)) ([caa2238](https://github.com/nestor-home/nestor-satellite-typescript/commit/caa2238735792ddbe27f6e7d8fae7523204c945f))
+
 ## [0.11.1](https://github.com/nestor-home/nestor-satellite-typescript/compare/v0.11.0...v0.11.1) (2026-12-18)
 
 
