@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { LOCALES, Messages } from "../src/index.js";
 import { AHEAD_MS, announcement, BundledVoice, decodeWav, type Step, type VoiceIndex } from "../src/voice/index.js";
-import { FakeClock, RecordingSpeaker } from "./support/voice.js";
+import { bundledSound, FakeClock, RecordingSpeaker } from "./support/voice.js";
 
 const COPY = new URL("../voice/", import.meta.url);
 const INDEX = JSON.parse(readFileSync(new URL("index.json", COPY), "utf8")) as VoiceIndex;
@@ -138,6 +138,30 @@ describe("the bundled voice", () => {
     expect(warn).not.toHaveBeenCalled();
     const clip = Object.entries(INDEX.languages[locale] ?? {}).find(([text]) => text.includes("Nestor"))?.[1];
     expect(speaker.samples).toBe(decodeWav(readFileSync(new URL(clip ?? "", COPY))).samples.length);
+  });
+
+  it("plays the sound of an acknowledgement's meaning, cutting the sound before it, never words", async () => {
+    const clock = new FakeClock();
+    const speaker = new RecordingSpeaker(16_000, clock);
+    const voice = new BundledVoice(speaker, new Messages("en"), { clock });
+    const failed = bundledSound("failed");
+    voice.cue("failed");
+    await voice.finished();
+    expect(speaker.audio()).toEqual(failed);
+
+    voice.sayCode("042137");
+    await vi.waitUntil(() => speaker.samples > failed.length);
+    voice.cue("done"); // over the code: nothing
+    await voice.finished();
+    expect(speaker.flushes).toBe(0);
+    expect(speaker.samples).toBe(failed.length + expected("042137", "en", 16_000));
+
+    const before = speaker.samples;
+    voice.cue("heard");
+    voice.cue("done"); // the chime comes right after the cue: it plays, whole
+    await voice.finished();
+    expect(speaker.flushes).toBe(1);
+    expect(speaker.audio().slice(before)).toEqual(bundledSound("done"));
   });
 
   it("logs a clip it cannot load, and says nothing", async () => {

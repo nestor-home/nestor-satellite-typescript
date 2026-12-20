@@ -24,6 +24,8 @@ import {
   MAX_SOFTWARE,
   type Manifest,
   type ManifestJson,
+  MEANINGS,
+  type Meaning,
   ProtocolError,
 } from "./protocol.js";
 
@@ -432,11 +434,12 @@ export interface ToolCallIntent {
 }
 
 /**
- * A quick action succeeded: show it briefly (a nod, a light) or play the bundled chime, no words. Sent to a device
- * with `audio.playback` or `expression.emotion`.
+ * Show what `meaning` says of the turn, briefly and never with speech (a sound, a nod, a light). Sent only to a device
+ * allowed `device.acknowledge`.
  */
 export interface AcknowledgeIntent {
   readonly type: "intent.acknowledge";
+  readonly meaning: Meaning;
 }
 export type Intent =
   | BehaviorIntent
@@ -559,6 +562,8 @@ function read(type: string, payload: Record<string, unknown>): CoreMessage | nul
       };
     }
     case "intent.acknowledge":
+      exactKeys(payload, ["meaning"], ["meaning"], type);
+      return { type, meaning: member(MEANINGS, payload.meaning, `${type}.meaning`) };
     case "intent.beat":
     case "intent.identify":
     case "intent.listen":

@@ -1,7 +1,8 @@
 /**
  * What the SDK says aloud by itself, offline, from short recorded clips played one after another
  * through the device's speaker: the device code (`device_code.speech`), and the sentences of
- * `RecordedSentence` (Nestor cannot be reached), each from one clip, and the chime of `intent.acknowledge`.
+ * `RecordedSentence` (Nestor cannot be reached), each from one clip, and the sound of each meaning of
+ * `intent.acknowledge`.
  *
  * The code's sentence is the catalogue's `device-code-speech`. Formatted with a placeholder for the digits,
  * it splits into pieces of text and digit slots; each piece of text, and each digit, has a clip in
@@ -16,6 +17,7 @@
 import type { RecordedSentence, RecordedVoice } from "../audio.js";
 import { Messages } from "../i18n.js";
 import { describe, type Logger, quietLogger } from "../log.js";
+import type { Meaning } from "../protocol.js";
 import { sleep } from "../time.js";
 
 /** Where the SDK plays what it says itself: the device's speaker, and the bundled clips. */
@@ -30,18 +32,21 @@ export interface Speaker {
   flush?(): void;
 }
 
-/** `voice/index.json`: the clips of each language, by the text they say, the pauses, and the sounds without words. */
+/**
+ * `voice/index.json`: the clips of each language, by the text they say, the pauses, and the sounds without words, one
+ * for each meaning of `intent.acknowledge`.
+ */
 export interface VoiceIndex {
   readonly sample_rate: number;
   readonly pauses_ms: { readonly after_text: number; readonly between_digits: number; readonly after_digits: number };
   readonly languages: Readonly<Record<string, Readonly<Record<string, string>>>>;
-  readonly sounds: { readonly acknowledge: string };
+  readonly sounds: Readonly<Record<Meaning, string>>;
 }
 
 /** A clip of the index (a digit, or a piece of the sentence), or silence. */
 export type Step = { readonly clip: string } | { readonly pauseMs: number };
 /** What the voice plays: steps, or a sound without words. */
-type Played = Step | { readonly sound: keyof VoiceIndex["sounds"] };
+type Played = Step | { readonly sound: Meaning };
 
 const MESSAGE = "device-code-speech";
 /** Where the digits go, when the sentence is cut into clips. */
@@ -153,7 +158,8 @@ export class BundledVoice implements RecordedVoice {
   private readonly clock: Clock;
   private index: Promise<VoiceIndex> | null = null;
   private readonly clips = new Map<string, Promise<Int16Array>>();
-  private current: { readonly stop: AbortController; readonly done: Promise<void> } | null = null;
+  private current: { readonly stop: AbortController; readonly done: Promise<void>; readonly words: boolean } | null =
+    null;
 
   constructor(
     readonly speaker: Speaker,
@@ -164,7 +170,7 @@ export class BundledVoice implements RecordedVoice {
     this.clock = options.clock ?? realClock;
   }
 
-  /** Whether something is being said. */
+  /** Whether something is being played: words or a sound. */
   get speaking(): boolean {
     return this.current !== null;
   }
@@ -179,12 +185,13 @@ export class BundledVoice implements RecordedVoice {
     this.speak((index) => [{ clip: clipKey(voiceMessages(this.messages, index).format(sentence)) }]);
   }
 
-  /** Play the acknowledgement's chime, instead of what is being said. */
-  chime(): void {
-    this.speak(() => [{ sound: "acknowledge" }]);
+  /** Play the sound of an acknowledgement's `meaning`, instead of the sound being played; never over words. */
+  cue(meaning: Meaning): void {
+    if (this.current?.words === true) return;
+    this.speak(() => [{ sound: meaning }], false);
   }
 
-  private speak(steps: (index: VoiceIndex) => Played[]): void {
+  private speak(steps: (index: VoiceIndex) => Played[], words = true): void {
     this.stop();
     const stop = new AbortController();
     const done = this.play(steps, stop.signal).then(
@@ -193,7 +200,7 @@ export class BundledVoice implements RecordedVoice {
         if (!stop.signal.aborted) this.logger.warn(this.messages.format("voice-failed", { error: describe(error) }));
       },
     );
-    const current = { stop, done };
+    const current = { stop, done, words };
     this.current = current;
     void done.then(() => {
       if (this.current === current) this.current = null;

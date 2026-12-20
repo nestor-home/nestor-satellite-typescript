@@ -93,6 +93,14 @@ describe("nestor-satellite run", () => {
     ]);
   });
 
+  it("plays every acknowledgement's sound, or none for heard with --no-heard-cue; never without a speaker", () => {
+    const argv = ["run", "--core", "http://c", "--room", "salon"];
+    expect(parse(argv, NO_ENV)).toMatchObject({ cues: ["heard", "done", "failed"] });
+    expect(parse([...argv, "--no-heard-cue"], NO_ENV)).toMatchObject({ cues: ["done", "failed"] });
+    expect(() => parse([...argv, "--no-heard-cue", "--text", "--no-voice"], NO_ENV)).toThrow(/--no-heard-cue/);
+    expect(() => parse([...argv, "--no-heard-cue", "--output", "none"], NO_ENV)).toThrow(/needs the voice/);
+  });
+
   it("wakes on a word with sherpa-onnx installed, --wake-word until Nestor gives one; never without a microphone", async () => {
     const argv = ["run", "--core", "http://c", "--room", "salon"];
     const args = parse([...argv, "--wake-word", "Nestor", "--keywords-model", "/models/kws"], NO_ENV) as Arguments;

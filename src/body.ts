@@ -8,7 +8,7 @@
 
 import type { Use } from "./engaged.js";
 import { describe, type Logger } from "./log.js";
-import type { Behavior, Expression } from "./protocol.js";
+import type { Behavior, Expression, Meaning } from "./protocol.js";
 
 export interface Body {
   /** The assistant's attitude changed (idle, listening, thinking, speaking): show it until the next. */
@@ -34,10 +34,12 @@ export interface Body {
    */
   engaged?(uses: ReadonlySet<Use>): void;
   /**
-   * A quick action the assistant took succeeded: show it briefly (a nod, a light), no words. A device with a
-   * speaker also plays the bundled chime.
+   * What the assistant makes of the turn, to show briefly and without a word: `heard`, it heard and is at work (a
+   * thinking look; it may come again when the answer is slow); `done`, a quick action asked aloud was done and
+   * nothing will be said (a nod, a light); `failed`, it could not answer and no words will come (a shake of the
+   * head). A device with a speaker also plays the bundled voice's sound for it.
    */
-  acknowledge?(): void;
+  acknowledge?(meaning: Meaning): void;
 }
 
 /** Call the body: a failing body is the driver's bug, logged and never allowed to break the link. */

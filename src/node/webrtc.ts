@@ -7,7 +7,7 @@
  * (the source) is heard for the satellite's life, every frame through the SDK's gate (`../wake.ts`):
  * what the gate passes (silence while the device sleeps) is what a connection sends. The speaker (the
  * sink) also says the device code while pairing, that Nestor cannot be reached, and plays the acknowledgement's
- * chime: while a connection plays the core's audio, the bundled voice is laid over its frames as they arrive, so
+ * sounds: while a connection plays the core's audio, the bundled voice is laid over its frames as they arrive, so
  * the sink only ever has one writer. Everything reaches the sink at the satellite's volume.
  */
 
@@ -224,7 +224,7 @@ class NodeVoice implements Voice, AudioBridge {
       onAudio();
       if (sink === null || overlay === null) return;
       const pcm = toMono(data, sink.sampleRate);
-      this.gate?.played(pcm); // W5: the core's voice, not the chime
+      this.gate?.played(pcm); // W5: the core's voice, not the bundled voice's sounds
       this.play(sink, overlay.over(pcm));
     };
     return () => {

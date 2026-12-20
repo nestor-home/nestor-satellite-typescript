@@ -40,7 +40,7 @@ import {
 import { FileTokenStore, nodeVoice, RecordingSink } from "../src/node/index.js";
 import { type AudioSession, FakeVoice } from "./support/audio.js";
 import { type CoreLink, FakeCore, message, until } from "./support/core.js";
-import { RecordingSpeaker } from "./support/voice.js";
+import { bundledSound, RecordingSpeaker } from "./support/voice.js";
 
 const DEVICE = { id: "capteur-entree", model: "esp32", room: "entree" };
 const silent: Logger = { debug: () => {}, info: () => {}, warn: () => {} };
@@ -1271,7 +1271,7 @@ describe("its tools", () => {
 });
 
 describe("an acknowledgement", () => {
-  it("is declared by a device that can show it: a speaker for the chime, or a body that expresses", () => {
+  it("is declared by a device that can show it: a speaker for its sounds, or a body that expresses", () => {
     const names = (manifest: Manifest, voice?: FakeVoice) =>
       new Satellite({ core: "http://c", manifest, tokens: new MemoryTokenStore(), ...(voice ? { voice } : {}) })
         .manifest.names;
@@ -1283,19 +1283,35 @@ describe("an acknowledgement", () => {
     expect([...names(declared, new FakeVoice())]).toEqual([ACKNOWLEDGE, AUDIO_CAPTURE, AUDIO_PLAYBACK, TOOLS]);
   });
 
-  it("goes to the body and plays the chime on a speaker the core may play on", async () => {
+  it("goes to the body with its meaning, and plays that meaning's sound on a speaker the core may play on", async () => {
     const speaker = new RecordingSpeaker();
     const acknowledged = vi.fn();
     const { voice, core } = await voiced({ speaker });
     await start([], { voice, body: { acknowledge: acknowledged } }, core);
     const link = await greet(core, [AUDIO_PLAYBACK]);
-    link.send(message("intent.acknowledge", {}, "a-1"));
+    link.send(message("intent.acknowledge", { meaning: "failed" }, "a-1"));
     expect((await link.nextOfType("ack")).payload).toEqual({ of: "a-1" });
-    expect(acknowledged).toHaveBeenCalledOnce();
-    await until(() => speaker.samples > 0);
-    const chime = speaker.audio();
-    expect(chime.length).toBeLessThan(16_000 * 0.5); // a short chime, not words
-    expect(chime.some((sample) => Math.abs(sample) > 1000)).toBe(true);
+    expect(acknowledged).toHaveBeenCalledWith("failed");
+    const failed = bundledSound("failed");
+    await until(() => speaker.samples >= failed.length);
+    expect(speaker.audio()).toEqual(failed);
+  });
+
+  it("plays no sound for a meaning left out of its cues, and the body hears it all the same", async () => {
+    const speaker = new RecordingSpeaker();
+    const acknowledged = vi.fn();
+    const { voice, core } = await voiced({ speaker });
+    await start([], { voice, cues: ["done", "failed"], body: { acknowledge: acknowledged } }, core);
+    const link = await greet(core, [AUDIO_PLAYBACK]);
+    link.send(message("intent.acknowledge", { meaning: "heard" }, "a-1"));
+    await link.nextOfType("ack");
+    expect(acknowledged).toHaveBeenCalledWith("heard");
+    await new Promise((resolve) => setTimeout(resolve, 300)); // longer than the cue would play
+    expect(speaker.samples).toBe(0);
+    link.send(message("intent.acknowledge", { meaning: "done" }, "a-2"));
+    const done = bundledSound("done");
+    await until(() => speaker.samples >= done.length);
+    expect(speaker.audio()).toEqual(done);
   });
 
   it("is silent where the core may not play", async () => {
@@ -1303,7 +1319,7 @@ describe("an acknowledgement", () => {
     const { voice, core } = await voiced({ speaker });
     await start([], { voice, body: { acknowledge: () => {} } }, core);
     const link = await greet(core, [AUDIO_CAPTURE]);
-    link.send(message("intent.acknowledge", {}, "a-1"));
+    link.send(message("intent.acknowledge", { meaning: "done" }, "a-1"));
     await link.nextOfType("ack");
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(speaker.samples).toBe(0);
@@ -1315,10 +1331,10 @@ describe("its volume", () => {
   const peak = (sink: RecordingSink, from = 0) =>
     sink.chunks.slice(from).reduce((loudest, chunk) => Math.max(loudest, ...chunk.map(Math.abs)), 0);
 
-  /** Chime on a linked satellite, until the whole chime reached the sink: its loudest sample. */
+  /** The chime of `done` on a linked satellite, until the whole chime reached the sink: its loudest sample. */
   async function chime(link: CoreLink, sink: RecordingSink, id: string): Promise<number> {
     const from = sink.chunks.length;
-    link.send(message("intent.acknowledge", {}, id));
+    link.send(message("intent.acknowledge", { meaning: "done" }, id));
     let heard = -1;
     let since = 0;
     await until(() => {

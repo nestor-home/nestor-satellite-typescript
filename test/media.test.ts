@@ -295,7 +295,7 @@ describe("media sessions", () => {
     expect(again.peer).not.toBe(talking.peer);
   });
 
-  it("keep the acknowledgement's chime out of a call, and let it play after", async () => {
+  it("keep the acknowledgement's sounds out of a call, and let them play after", async () => {
     const speaker = new RecordingSpeaker();
     const running = await start({ camera: undefined, pairing: { pollMs: 5, voice: false } }, speaker);
     const { core } = running;
@@ -304,13 +304,13 @@ describe("media sessions", () => {
     core.opened.add("call");
     open(link, "call", { video: false, audio: true });
     await core.media.next();
-    link.send(message("intent.acknowledge", {}, "a-1"));
+    link.send(message("intent.acknowledge", { meaning: "done" }, "a-1"));
     await link.nextOfType("ack");
     await pause(150);
-    expect(speaker.samples).toBe(0); // the person on the line hears no chime
+    expect(speaker.samples).toBe(0); // the person on the line hears no sound
     link.send(message("intent.media.close", { session: "call" }));
     await core.audio.next();
-    link.send(message("intent.acknowledge", {}, "a-2"));
+    link.send(message("intent.acknowledge", { meaning: "done" }, "a-2"));
     await until(() => speaker.samples > 0);
   });
 

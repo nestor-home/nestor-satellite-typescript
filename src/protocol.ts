@@ -36,8 +36,8 @@ export const MEDIA_INDICATOR = "media.indicator";
  */
 export const TOOLS = "device.tools";
 /**
- * The device shows that a quick action succeeded without a word (`intent.acknowledge`): the bundled chime on a
- * speaker, a nod from a body that expresses. Declared by the satellite itself when it has either.
+ * The device shows what the assistant makes of a turn without a word (`intent.acknowledge`): a short sound of the
+ * bundled voice on a speaker, a gesture from a body that expresses. Declared by the satellite itself when it has either.
  */
 export const ACKNOWLEDGE = "device.acknowledge";
 
@@ -56,6 +56,14 @@ const CAPABILITY = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
 /** The assistant's attitude, shown until the next one. */
 export const BEHAVIORS = ["idle", "listening", "thinking", "speaking"] as const;
 export type Behavior = (typeof BEHAVIORS)[number];
+
+/**
+ * What an `intent.acknowledge` shows, without a word: `heard`, the turn was heard and the assistant is at work on it
+ * (again when its first words are slow); `done`, a quick action was done and nothing is said of it; `failed`, the
+ * assistant could not answer and no words will come.
+ */
+export const MEANINGS = ["heard", "done", "failed"] as const;
+export type Meaning = (typeof MEANINGS)[number];
 
 /** Expressions the core may ask for, as the matching audio is played. */
 export const EXPRESSIONS = ["joy", "sigh", "thoughtful", "whisper", "excited", "ahem"] as const;
