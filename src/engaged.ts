@@ -1,8 +1,11 @@
 /**
  * What occupies the device now, for its body to show (a robot raises its head while anything does): the
  * assistant's voice awake, a call, a live view, a still picture being taken, a tool call running. The SDK counts
- * them itself; the driver only hears the whole set each time it changes (`Body.engaged`).
+ * them itself; the driver only hears the whole set each time it changes (`Body.engaged`), and, while the voice is
+ * awake, how far to turn to the person (`Body.attention`).
  */
+
+import type { Attention } from "./protocol.js";
 
 /**
  * - `voice`: awake, its microphone goes to the assistant;
@@ -14,13 +17,28 @@
 export const USES = ["voice", "call", "live", "snapshot", "tool"] as const;
 export type Use = (typeof USES)[number];
 
-/** Counts each use (several calls, sessions or pictures at once) and says the set when it changes. */
+/**
+ * Counts each use (several calls, sessions or pictures at once) and says the set when it changes. Every wake (`voice`
+ * begins) starts at a glance, said just before the set.
+ */
 export class Engagement {
   private readonly counts = new Map<Use, number>();
   private idlers: (() => void)[] = [];
+  /** Awake, how far the device turns to the person; `null` asleep. */
+  private attention: Attention | null = null;
 
-  /** `changed` returns at once. */
-  constructor(private readonly changed: (uses: ReadonlySet<Use>) => void) {}
+  /** `changed` and `attended` return at once. */
+  constructor(
+    private readonly changed: (uses: ReadonlySet<Use>) => void,
+    private readonly attended: (attention: Attention) => void = () => {},
+  ) {}
+
+  /** `intent.attention`: said when it changes while awake; asleep, it no longer applies. */
+  attend(attention: Attention): void {
+    if (this.attention === null || this.attention === attention) return;
+    this.attention = attention;
+    this.attended(attention);
+  }
 
   /** What occupies the device now. */
   get uses(): ReadonlySet<Use> {
@@ -38,6 +56,10 @@ export class Engagement {
     let changed = false;
     for (const use of uses) {
       const count = this.counts.get(use) ?? 0;
+      if (use === "voice" && count === 0) {
+        this.attention = "glance";
+        this.attended("glance");
+      }
       this.counts.set(use, count + 1);
       changed ||= count === 0;
     }
@@ -52,6 +74,7 @@ export class Engagement {
       if (count > 1) this.counts.set(use, count - 1);
       else if (count === 1) {
         this.counts.delete(use);
+        if (use === "voice") this.attention = null;
         changed = true;
       }
     }

@@ -41,9 +41,8 @@ export interface Body {
    */
   acknowledge?(meaning: Meaning): void;
   /**
-   * How far to turn to the person while awake: `glance` as it wakes, just before `engaged` holds `voice` (a light,
-   * quick sign: one request, then back to sleep), then `conversation` when the exchange goes on (full attention: head
-   * up, following the person). Sleep ends it, through `engaged`; the next wake starts at `glance` again.
+   * How far to turn to the person while awake (`Attention`): `glance` as it wakes, just before `engaged` holds
+   * `voice`, then `conversation` when the core asks. Sleep ends it, through `engaged`.
    */
   attention?(attention: Attention): void;
 }

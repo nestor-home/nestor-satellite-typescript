@@ -26,7 +26,7 @@ src/              the core: runs anywhere, imports no platform API and no WebRTC
 ├── wire.ts       the JSON envelope and the pairing bodies: what the satellite sends, strict parsing of the core's
 ├── dispatch.ts   intents to the Body, the text display and the other handlers, acks, welcome
 ├── body.ts       Body: what a driver implements to carry out intents, engaged (Use), acknowledge and attention
-├── engaged.ts    Engagement: what occupies the device (voice, call, live, snapshot, tool), told as one set
+├── engaged.ts    Engagement: what occupies the device (voice, call, live, snapshot, tool), told as one set, and attention
 ├── tools.ts      Tool and DeviceTools: the device's own tools, each call checked, timed out and answered
 ├── volume.ts     Volume: the SDK's own `volume` tool on a device with a speaker, its level kept in the TokenStore
 ├── metaschema.ts The JSON Schema 2020-12 meta-schema (BSD-3-Clause), that every tool's schema is checked against

@@ -446,7 +446,7 @@ export interface AcknowledgeIntent {
   readonly type: "intent.acknowledge";
   readonly meaning: Meaning;
 }
-/** The exchange goes on: give the person full attention until sleep (`conversation`). Sent to a device that wakes. */
+/** How far the awake device turns to the person (`Attention`). */
 export interface AttentionIntent {
   readonly type: "intent.attention";
   readonly attention: Attention;
