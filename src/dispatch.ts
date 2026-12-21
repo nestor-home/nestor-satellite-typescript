@@ -41,7 +41,10 @@ export interface Handlers {
   readonly wakeWord?: (setting: WakeSetting) => void;
   /** `intent.tool.call`: one of the device's tools to run. */
   readonly tool?: (intent: ToolCallIntent) => void;
-  /** `intent.attention`: how far the awake device turns to the person. */
+  /**
+   * `intent.attention`: how far the awake device turns to the person. Not the body's directly: only what counts the
+   * wakes knows whether it still applies (`Engagement.attend`).
+   */
   readonly attention?: (attention: Attention) => void;
   /** `intent.acknowledge`, besides the body's: the bundled voice's sound for its meaning. */
   readonly acknowledge?: (meaning: Meaning) => void;

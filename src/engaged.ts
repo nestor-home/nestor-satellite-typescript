@@ -54,14 +54,16 @@ export class Engagement {
   /** One more of each of `uses`. */
   begin(...uses: Use[]): void {
     let changed = false;
+    let woke = false;
     for (const use of uses) {
       const count = this.counts.get(use) ?? 0;
-      if (use === "voice" && count === 0) {
-        this.attention = "glance";
-        this.attended("glance");
-      }
       this.counts.set(use, count + 1);
       changed ||= count === 0;
+      woke ||= use === "voice" && count === 0;
+    }
+    if (woke) {
+      this.attention = "glance";
+      this.attended("glance"); // counted first: the body may end the wake from here
     }
     if (changed) this.changed(this.uses);
   }

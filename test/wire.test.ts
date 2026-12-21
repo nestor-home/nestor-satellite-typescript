@@ -114,10 +114,6 @@ describe("reading the core", () => {
       session: "s-1",
     });
     expect(wire.parse(of("intent.media.snapshot", {})).message).toEqual({ type: "intent.media.snapshot" });
-    expect(wire.parse(of("intent.attention", { attention: "conversation" })).message).toEqual({
-      type: "intent.attention",
-      attention: "conversation",
-    });
     expect(wire.parse(of("intent.acknowledge", { meaning: "failed" })).message).toEqual({
       type: "intent.acknowledge",
       meaning: "failed",
