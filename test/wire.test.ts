@@ -114,6 +114,10 @@ describe("reading the core", () => {
       session: "s-1",
     });
     expect(wire.parse(of("intent.media.snapshot", {})).message).toEqual({ type: "intent.media.snapshot" });
+    expect(wire.parse(of("intent.attention", { attention: "conversation" })).message).toEqual({
+      type: "intent.attention",
+      attention: "conversation",
+    });
     expect(wire.parse(of("intent.acknowledge", { meaning: "failed" })).message).toEqual({
       type: "intent.acknowledge",
       meaning: "failed",
@@ -178,6 +182,8 @@ describe("reading the core", () => {
     ["an acknowledgement without its meaning", of("intent.acknowledge", {})],
     ["an unknown meaning", of("intent.acknowledge", { meaning: "maybe" })],
     ["an extra acknowledgement field", of("intent.acknowledge", { meaning: "done", loud: true })],
+    ["an attention without its level", of("intent.attention", {})],
+    ["an unknown attention", of("intent.attention", { attention: "stare" })],
     ["empty text", of("intent.text", { text: "" })],
     ["text too long", of("intent.text", { text: "a".repeat(16_001) })],
     ["a final that is not a boolean", of("intent.text", { text: "ok", final: "yes" })],

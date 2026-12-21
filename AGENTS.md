@@ -25,7 +25,7 @@ src/              the core: runs anywhere, imports no platform API and no WebRTC
 ├── codes.ts      enrollment codes (Crockford base32) and pairing URIs (nestor+http://…/?code=…)
 ├── wire.ts       the JSON envelope and the pairing bodies: what the satellite sends, strict parsing of the core's
 ├── dispatch.ts   intents to the Body, the text display and the other handlers, acks, welcome
-├── body.ts       Body: what a driver implements to carry out intents, engaged (Use) and acknowledge
+├── body.ts       Body: what a driver implements to carry out intents, engaged (Use), acknowledge and attention
 ├── engaged.ts    Engagement: what occupies the device (voice, call, live, snapshot, tool), told as one set
 ├── tools.ts      Tool and DeviceTools: the device's own tools, each call checked, timed out and answered
 ├── volume.ts     Volume: the SDK's own `volume` tool on a device with a speaker, its level kept in the TokenStore
@@ -146,7 +146,8 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     `TOOL_TIMEOUT_MS` (9 s, before the core's 10 s; the error is sent then, but `tool` stays engaged until
     the handler really ends) or when the link ends (nothing sent then). `Body.engaged` hears the whole set
     of uses (`voice`, `call`, `live`, `snapshot`, `tool`) only when it changes; the SDK counts them, a
-    driver never declares them. `device.acknowledge` is declared by the SDK when the device can show an
+    driver never declares them. `Body.attention` hears `glance` just before `voice` begins and `conversation` on
+    `intent.attention` while awake (asleep, it is ignored). `device.acknowledge` is declared by the SDK when the device can show an
     acknowledgement (a speaker, or `expression.emotion`); `intent.acknowledge` goes to the body with its `meaning`
     and, with `audio.playback` allowed and the meaning in `cues` (all by default), plays its bundled sound (a soft
     cue for `heard`, a chime for `done`, a low tone for `failed`, never words), cutting the sound before it but never

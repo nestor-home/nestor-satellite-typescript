@@ -65,6 +65,14 @@ export type Behavior = (typeof BEHAVIORS)[number];
 export const MEANINGS = ["heard", "done", "failed"] as const;
 export type Meaning = (typeof MEANINGS)[number];
 
+/**
+ * How far the device turns to the person since it woke: `glance` on every wake (a light, quick sign: woke for one
+ * request, ready to sleep again), then `conversation` once the exchange goes on (full attention: head up, following
+ * the person), until it sleeps.
+ */
+export const ATTENTIONS = ["glance", "conversation"] as const;
+export type Attention = (typeof ATTENTIONS)[number];
+
 /** Expressions the core may ask for, as the matching audio is played. */
 export const EXPRESSIONS = ["joy", "sigh", "thoughtful", "whisper", "excited", "ahem"] as const;
 export type Expression = (typeof EXPRESSIONS)[number];

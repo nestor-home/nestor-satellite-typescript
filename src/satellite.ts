@@ -41,7 +41,8 @@
  *
  * `tools` declare `device.tools`: the assistant can call them in the conversations held through the device, and the
  * satellite answers each call (`./tools.ts`). Whatever occupies the device (awake, a call, a live view, a still
- * picture, a tool call) is told to the body as one set (`Body.engaged`); `intent.acknowledge` goes to the body with
+ * picture, a tool call) is told to the body as one set (`Body.engaged`); each wake starts at a `glance` and
+ * `intent.attention` turns it to `conversation` (`Body.attention`); `intent.acknowledge` goes to the body with
  * its meaning and, with a speaker, plays the bundled voice's sound for each meaning in `cues` (by default all: a soft
  * cue when heard, a chime when done, a low tone when it failed). A device with a speaker also offers the SDK's own `volume` tool
  * (`./volume.ts`): the level the assistant or the application (`setVolume`) sets is kept in the `TokenStore`.
@@ -74,6 +75,7 @@ import type { Camera, MediaIndicator, MediaSessions } from "./media.js";
 import { type EnrollOutcome, type Fetch, HttpError, Pairing, PairingError, type PairingOutputs } from "./pairing.js";
 import {
   ACKNOWLEDGE,
+  type Attention,
   AUDIO_CAPTURE,
   AUDIO_PLAYBACK,
   capability,
@@ -382,6 +384,8 @@ export class Satellite {
   private readonly recorded: RecordedVoice | undefined;
   /** What occupies the device, told to the body. */
   private readonly engagement: Engagement;
+  /** Awake to the assistant, how far it turns to the person; `null` asleep. */
+  private attention: Attention | null = null;
   /** The device's tools; it answers calls even when it offers none. */
   private readonly tools: DeviceTools;
   /** The level the device plays at, on a voice with a speaker. */
@@ -431,7 +435,7 @@ export class Satellite {
           word: options.wakeWord,
           vad: options.vad,
           send: (capability, message) => this.offer(capability, message),
-          changed: (awake) => (awake ? this.engagement.begin("voice") : this.engagement.end("voice")),
+          changed: (awake) => this.voice(awake),
           unreachable: () => this.unreachable(),
           messages: this.messages,
           logger: this.logger,
@@ -650,6 +654,25 @@ export class Satellite {
     }
   }
 
+  /** Every wake starts at a glance, told to the body before the voice engages it. */
+  private voice(awake: boolean): void {
+    if (!awake) {
+      this.attention = null;
+      this.engagement.end("voice");
+      return;
+    }
+    this.attention = "glance";
+    this.call(() => this.body.attention?.("glance"));
+    this.engagement.begin("voice");
+  }
+
+  /** `intent.attention`: told to the body when it changes while awake; asleep, it no longer applies. */
+  private attend(attention: Attention): void {
+    if (this.attention === null || this.attention === attention) return;
+    this.attention = attention;
+    this.call(() => this.body.attention?.(attention));
+  }
+
   /**
    * Woken with no audio to the core. With no link at all, Nestor cannot be reached: the device says
    * so with the bundled voice. Linked, it only logs why: the core does not take this microphone, or
@@ -755,6 +778,7 @@ export class Satellite {
         const allowed = this.allows(TOOLS);
         void Promise.resolve().then(() => this.tools.call(intent, send, link.signal, allowed)); // after the ack
       },
+      attention: (attention) => this.attend(attention),
       acknowledge: (meaning) => {
         if (!(this.options.cues ?? MEANINGS).includes(meaning)) return;
         // Never into a call, and the recorded voice never plays it over its words: the sound cuts no words.

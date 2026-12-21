@@ -5,6 +5,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { describe, expect, it } from "vitest";
 import {
+  ATTENTIONS,
   AUDIO_CAPTURE,
   BEHAVIORS,
   capability,
@@ -64,6 +65,7 @@ it("knows every value the core may send", () => {
   expect(field("intent.behavior.json", "behavior")).toEqual({ enum: [...BEHAVIORS] });
   expect(field("intent.expression.json", "expression")).toEqual({ enum: [...EXPRESSIONS] });
   expect(field("intent.acknowledge.json", "meaning")).toEqual({ enum: [...MEANINGS] });
+  expect(field("intent.attention.json", "attention")).toEqual({ enum: [...ATTENTIONS] });
   const manifest = schemas["manifest.json"]?.properties as Record<string, { items: Json }> | undefined;
   expect(manifest?.pairing_methods?.items).toEqual({ enum: [...PAIRING_METHODS] });
   const error = schemas["pairing.error.json"]?.properties as Record<string, unknown> | undefined;
@@ -95,6 +97,7 @@ it("knows every message type of the protocol", () => {
     "hello.json",
     "input.text.json",
     "intent.acknowledge.json",
+    "intent.attention.json",
     "intent.beat.json",
     "intent.behavior.json",
     "intent.expression.json",
@@ -207,6 +210,9 @@ describe("what the schema allows the core to send, the SDK reads", () => {
     { type: "intent.listen", id: "m-14", at, payload: {} },
     { type: "intent.sleep", id: "m-15", at, payload: { reason: "ended" } },
     { type: "intent.sleep", id: "m-16", at, payload: { reason: "no_speech" } },
+    { type: "intent.sleep", id: "m-25", at, payload: { reason: "done" } },
+    { type: "intent.attention", id: "m-26", at, payload: { attention: "glance" } },
+    { type: "intent.attention", id: "m-27", at, payload: { attention: "conversation" } },
     { type: "intent.acknowledge", id: "m-19", at, payload: { meaning: "heard" } },
     { type: "intent.acknowledge", id: "m-23", at, payload: { meaning: "done" } },
     { type: "intent.acknowledge", id: "m-24", at, payload: { meaning: "failed" } },

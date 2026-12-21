@@ -55,6 +55,8 @@ export {
 } from "./pairing.js";
 export {
   ACKNOWLEDGE,
+  ATTENTIONS,
+  type Attention,
   AUDIO_CAPTURE,
   AUDIO_PLAYBACK,
   BEHAVIORS,

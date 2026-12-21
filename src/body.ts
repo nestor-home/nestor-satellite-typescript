@@ -8,7 +8,7 @@
 
 import type { Use } from "./engaged.js";
 import { describe, type Logger } from "./log.js";
-import type { Behavior, Expression, Meaning } from "./protocol.js";
+import type { Attention, Behavior, Expression, Meaning } from "./protocol.js";
 
 export interface Body {
   /** The assistant's attitude changed (idle, listening, thinking, speaking): show it until the next. */
@@ -40,6 +40,12 @@ export interface Body {
    * head). A device with a speaker also plays the bundled voice's sound for it.
    */
   acknowledge?(meaning: Meaning): void;
+  /**
+   * How far to turn to the person while awake: `glance` as it wakes, just before `engaged` holds `voice` (a light,
+   * quick sign: one request, then back to sleep), then `conversation` when the exchange goes on (full attention: head
+   * up, following the person). Sleep ends it, through `engaged`; the next wake starts at `glance` again.
+   */
+  attention?(attention: Attention): void;
 }
 
 /** Call the body: a failing body is the driver's bug, logged and never allowed to break the link. */

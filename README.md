@@ -56,6 +56,7 @@ const satellite = new Satellite({
     // what occupies the device: voice (awake), call, live, snapshot, tool; empty when it rests
     engaged: (uses) => (talk.dataset.awake = String(uses.has("voice"))),
     acknowledge: (meaning) => flash(meaning), // heard, done or failed; the SDK also plays a short sound for it
+    attention: (attention) => (talk.dataset.attention = attention), // glance on waking, then conversation
   },
 });
 start.onclick = () => satellite.run(); // a click: browsers only play sound after a gesture
@@ -189,7 +190,10 @@ volumeUp.onclick = () => satellite.setVolume((satellite.volume ?? 100) + 15); //
 
 `body.engaged` hears the whole set of what occupies the device each time it changes: awake for the
 assistant (`voice`), a `call`, a `live` view, a `snapshot` being taken, a `tool` call running. A robot
-raises its head while the set is not empty. A device with a speaker or `expression.emotion` declares
+raises its head while the set is not empty. `body.attention` says how far to turn to the person while
+awake: `glance` on every wake (a light, quick sign: one request, then back to sleep), then
+`conversation` when the core says the exchange goes on (full attention: head up, following the
+person). Sleep ends it, when `voice` leaves the set. A device with a speaker or `expression.emotion` declares
 `device.acknowledge` by itself, and `body.acknowledge` hears what the assistant makes of a turn, to show
 briefly and without a word: `heard`, it heard and is at work (it may come again when the answer is slow);
 `done`, a quick action asked aloud was done and nothing will be said (a light turned on); `failed`, it could
