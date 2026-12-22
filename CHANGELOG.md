@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.14.0](https://github.com/nestor-home/nestor-satellite-typescript/compare/v0.13.0...v0.14.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* drop the heard acknowledgement and its sound ([#125](https://github.com/nestor-home/nestor-satellite-typescript/issues/125))
+
+### Features
+
+* drop the heard acknowledgement and its sound ([#125](https://github.com/nestor-home/nestor-satellite-typescript/issues/125)) ([04c3b9b](https://github.com/nestor-home/nestor-satellite-typescript/commit/04c3b9b4597e3287511151cc9b370a206fdb877c))
+
 ## [0.13.0](https://github.com/nestor-home/nestor-satellite-typescript/compare/v0.12.0...v0.13.0) (2026-12-22)
 
 
