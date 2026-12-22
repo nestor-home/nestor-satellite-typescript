@@ -417,10 +417,7 @@ export interface ListenIntent {
   readonly type: "intent.listen";
 }
 
-/**
- * Back to sleep (W4), whatever reason the core gives (`ended`, `no_speech`, `done` after a quick action): none is a
- * reason to stay awake.
- */
+/** Back to sleep (W4), whatever reason the core gives: none is a reason to stay awake. */
 export interface SleepIntent {
   readonly type: "intent.sleep";
 }

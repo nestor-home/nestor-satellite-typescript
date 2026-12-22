@@ -927,7 +927,7 @@ describe("waking", () => {
     satellite.wake();
     link.send(message("intent.attention", { attention: "conversation" }, "t-1"));
     await acked(link, "t-1");
-    link.send(message("intent.sleep", { reason: "done" }, "s-1"));
+    link.send(message("intent.sleep", { reason: "ended" }, "s-1"));
     await acked(link, "s-1");
     link.send(message("intent.attention", { attention: "conversation" }, "t-2"));
     await acked(link, "t-2"); // asleep: it no longer applies

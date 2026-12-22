@@ -210,7 +210,6 @@ describe("what the schema allows the core to send, the SDK reads", () => {
     { type: "intent.listen", id: "m-14", at, payload: {} },
     { type: "intent.sleep", id: "m-15", at, payload: { reason: "ended" } },
     { type: "intent.sleep", id: "m-16", at, payload: { reason: "no_speech" } },
-    { type: "intent.sleep", id: "m-25", at, payload: { reason: "done" } },
     { type: "intent.attention", id: "m-26", at, payload: { attention: "glance" } },
     { type: "intent.attention", id: "m-27", at, payload: { attention: "conversation" } },
     { type: "intent.acknowledge", id: "m-19", at, payload: { meaning: "heard" } },
