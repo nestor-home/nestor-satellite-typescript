@@ -58,11 +58,10 @@ export const BEHAVIORS = ["idle", "listening", "thinking", "speaking"] as const;
 export type Behavior = (typeof BEHAVIORS)[number];
 
 /**
- * What an `intent.acknowledge` shows, without a word: `heard`, the turn was heard and the assistant is at work on it
- * (again when its first words are slow); `done`, a quick action was done and nothing is said of it; `failed`, the
- * assistant could not answer and no words will come.
+ * What an `intent.acknowledge` shows, without a word: `done`, a quick action was done and nothing is said of it;
+ * `failed`, the assistant could not answer and no words will come.
  */
-export const MEANINGS = ["heard", "done", "failed"] as const;
+export const MEANINGS = ["done", "failed"] as const;
 export type Meaning = (typeof MEANINGS)[number];
 
 /** Expressions the core may ask for, as the matching audio is played. */

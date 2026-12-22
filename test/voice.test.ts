@@ -157,8 +157,8 @@ describe("the bundled voice", () => {
     expect(speaker.samples).toBe(failed.length + expected("042137", "en", 16_000));
 
     const before = speaker.samples;
-    voice.cue("heard");
-    voice.cue("done"); // the chime comes right after the cue: it plays, whole
+    voice.cue("failed");
+    voice.cue("done"); // the chime comes right after the tone: it plays, whole
     await voice.finished();
     expect(speaker.flushes).toBe(1);
     expect(speaker.audio().slice(before)).toEqual(bundledSound("done"));

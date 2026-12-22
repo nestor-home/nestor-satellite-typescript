@@ -117,7 +117,7 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     `cp -R ../nestor-satellite-python/src/nestor_satellite/voice/. voice/`). The
     sentences are `device-code-speech` and `core-unreachable-speech` (one clip); cutting the first into clips follows the Python SDK's algorithm
     exactly. Changing that sentence means recording its clips again (`scripts/voice.py` there). The sounds
-    without words (`sounds` in `index.json`: `heard`, `done` and `failed`, one for each meaning of
+    without words (`sounds` in `index.json`: `done` and `failed`, one for each meaning of
     `intent.acknowledge`) are synthesised
     by the same script.
 11. **Media sessions keep M1 to M6 in the SDK** (`media.ts`): a connection only for an
@@ -152,8 +152,8 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     driver never declares them. `conversation` begins on `intent.attention` only while `voice` is held, and
     ends with it. `device.acknowledge` is declared by the SDK when the device can show an
     acknowledgement (a speaker, or `expression.emotion`); `intent.acknowledge` goes to the body with its `meaning`
-    and, with `audio.playback` allowed and the meaning in `cues` (all by default), plays its bundled sound (a soft
-    cue for `heard`, a chime for `done`, a low tone for `failed`, never words), cutting the sound before it but never
+    and, with `audio.playback` allowed and the meaning in `cues` (all by default), plays its bundled sound (a
+    chime for `done`, a low tone for `failed`, never words), cutting the sound before it but never
     the recorded voice's words nor a call; in Node it is laid
     over the core's frames as they arrive (one writer on the sink), in a browser Web Audio mixes it with
     the core's voice. A device with a speaker offers the SDK's own `volume` tool (`volume.ts`), never an

@@ -55,7 +55,7 @@ const satellite = new Satellite({
   body: {
     // what occupies the device: voice (awake), conversation, call, live, snapshot, tool; empty when it rests
     engaged: (uses) => (talk.dataset.awake = String(uses.has("voice"))),
-    acknowledge: (meaning) => flash(meaning), // heard, done or failed; the SDK also plays a short sound for it
+    acknowledge: (meaning) => flash(meaning), // done or failed; the SDK also plays a short sound for it
   },
 });
 start.onclick = () => satellite.run(); // a click: browsers only play sound after a gesture
@@ -126,7 +126,7 @@ In Node, the machine's microphone and speaker, with nothing to write (`--text` t
 terminal too, `--no-voice` for the terminal alone). With `sherpa-onnx` installed next to it, the
 household's word wakes it (`--wake-word`, `--wake-variants "<a>,<b>"` and `--wake-sensitivity 0..1`
 until Nestor gives it, `--keywords-model` for another model);
-`--enter-to-talk` wakes it with Enter, and `--no-heard-cue` keeps it silent while Nestor works on a request:
+`--enter-to-talk` wakes it with Enter:
 
 ```bash
 npm install -g @nestor-home/satellite sherpa-onnx
@@ -201,15 +201,13 @@ assistant (`voice`), with `conversation` once the core says the exchange goes on
 view, a `snapshot` being taken, a `tool` call running. A robot gives a light, quick sign for `voice`
 alone and raises its head for the rest. A device with a speaker or `expression.emotion` declares
 `device.acknowledge` by itself, and `body.acknowledge` hears what the assistant makes of a turn, without a
-word: `heard`, it heard and is at work (it may come again when the answer is slow);
-`done`, a quick action asked aloud was done and nothing will be said (a light turned on); `failed`, it could
-not answer and no words will come. A device with a speaker also plays a short sound for each: a soft cue,
-a chime, a low tone. It never plays over the recorded voice's words nor into a call, and it is mixed with
-Nestor's voice without cutting it. `cues` chooses the meanings that make a sound (all by default): leave
-`heard` out for a device that stays silent while the assistant works (`--no-heard-cue` on the command line).
+word: `done`, a quick action asked aloud was done and nothing will be said (a light turned on); `failed`, it
+could not answer and no words will come. A device with a speaker also plays a short sound for each: a chime,
+a low tone. It never plays over the recorded voice's words nor into a call, and it is mixed with Nestor's
+voice without cutting it. `cues` chooses the meanings that make a sound (all by default):
 
 ```ts
-const satellite = new Satellite({ ...options, voice: browserVoice(), cues: ["done", "failed"] });
+const satellite = new Satellite({ ...options, voice: browserVoice(), cues: ["failed"] });
 ```
 
 A device that can update its own software gives an `updater` (declares `device.update`): it finds

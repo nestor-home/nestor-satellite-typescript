@@ -209,7 +209,6 @@ describe("what the schema allows the core to send, the SDK reads", () => {
     { type: "intent.sleep", id: "m-15", at, payload: { reason: "ended" } },
     { type: "intent.sleep", id: "m-16", at, payload: { reason: "no_speech" } },
     { type: "intent.attention", id: "m-26", at, payload: {} },
-    { type: "intent.acknowledge", id: "m-19", at, payload: { meaning: "heard" } },
     { type: "intent.acknowledge", id: "m-23", at, payload: { meaning: "done" } },
     { type: "intent.acknowledge", id: "m-24", at, payload: { meaning: "failed" } },
     {

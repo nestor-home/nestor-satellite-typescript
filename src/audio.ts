@@ -140,8 +140,7 @@ export interface RecordedVoice {
   /** Say one of the recorded sentences. */
   say(sentence: RecordedSentence): void;
   /**
-   * Play the short sound of an `intent.acknowledge`, never words: a soft cue for `heard`, a chime for `done`, a low
-   * tone for `failed`. It cuts the sound being played, never words being said: then it plays nothing.
+   * Play the short sound of an `intent.acknowledge`, never words: a chime for `done`, a low tone for `failed`. It cuts the sound being played, never words being said: then it plays nothing.
    */
   cue(meaning: Meaning): void;
   /** Whether something is being played: words or a sound. */

@@ -1330,17 +1330,17 @@ describe("an acknowledgement", () => {
     const speaker = new RecordingSpeaker();
     const acknowledged = vi.fn();
     const { voice, core } = await voiced({ speaker });
-    await start([], { voice, cues: ["done", "failed"], body: { acknowledge: acknowledged } }, core);
+    await start([], { voice, cues: ["failed"], body: { acknowledge: acknowledged } }, core);
     const link = await greet(core, [AUDIO_PLAYBACK]);
-    link.send(message("intent.acknowledge", { meaning: "heard" }, "a-1"));
+    link.send(message("intent.acknowledge", { meaning: "done" }, "a-1"));
     await link.nextOfType("ack");
-    expect(acknowledged).toHaveBeenCalledWith("heard");
-    await new Promise((resolve) => setTimeout(resolve, 300)); // longer than the cue would play
+    expect(acknowledged).toHaveBeenCalledWith("done");
+    await new Promise((resolve) => setTimeout(resolve, 300)); // longer than the chime would play
     expect(speaker.samples).toBe(0);
-    link.send(message("intent.acknowledge", { meaning: "done" }, "a-2"));
-    const done = bundledSound("done");
-    await until(() => speaker.samples >= done.length);
-    expect(speaker.audio()).toEqual(done);
+    link.send(message("intent.acknowledge", { meaning: "failed" }, "a-2"));
+    const failed = bundledSound("failed");
+    await until(() => speaker.samples >= failed.length);
+    expect(speaker.audio()).toEqual(failed);
   });
 
   it("is silent where the core may not play", async () => {
