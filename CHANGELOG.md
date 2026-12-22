@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.13.0](https://github.com/nestor-home/nestor-satellite-typescript/compare/v0.12.0...v0.13.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* the conversation is a use held with the voice, intent.attention, the word goes whole ([#121](https://github.com/nestor-home/nestor-satellite-typescript/issues/121))
+
+### Features
+
+* the conversation is a use held with the voice, intent.attention, the word goes whole ([#121](https://github.com/nestor-home/nestor-satellite-typescript/issues/121)) ([c11c935](https://github.com/nestor-home/nestor-satellite-typescript/commit/c11c935a33c0f37d6de95bc4a1ac69a1dfe3c472))
+
 ## [0.12.0](https://github.com/nestor-home/nestor-satellite-typescript/compare/v0.11.1...v0.12.0) (2026-12-20)
 
 
