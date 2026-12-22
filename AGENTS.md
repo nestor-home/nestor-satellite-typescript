@@ -54,7 +54,8 @@ src/              the core: runs anywhere, imports no platform API and no WebRTC
 ├── node/         @nestor-home/satellite/node: nodeVoice (@roamhq/wrtc), PCM audio (and sinkSpeaker),
 │                 FileTokenStore, env.ts (NESTOR_PAIRING_URI, NESTOR_PAIRING_CODE, LANG), the CLI
 ├── keywords/     @nestor-home/satellite/keywords: keywordWakeWord, the household's word spotted by sherpa-onnx's
-│                 WebAssembly build for Node (optional peer), its default model downloaded once and checked
+│                 WebAssembly build for Node (optional peer), and sileroVad (vad.ts), each model downloaded once
+│                 and checked
 └── qr/           @nestor-home/satellite/qr: cameraQrScanner, browsers only (zxing-wasm, optional peer)
 schemas/          JSON Schemas copied from the server (do not edit by hand)
 voice/            the bundled voice's clips, copied from nestor-satellite-python (do not edit by hand)
@@ -131,7 +132,9 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     driver cannot bypass the gate. The engine listens for the household's word, its variants and its
     sensitivity as the core last gave them, with its model only when an engine is registered for its
     format (`wakeWords`) and once its SHA-256 matches, and `observation.wake_word` says how, truthfully
-    (`none` without an engine). The sensitivity maps to sherpa-onnx's boost and threshold by
+    (`none` without an engine). A wake word needs a `vad` (refused otherwise): the word goes whole, for
+    `wakeSpanMs` (the engine's delay plus 130 ms a letter of the longest spelling, the same in every SDK), and
+    the backlog catches up only over silence. The sensitivity maps to sherpa-onnx's boost and threshold by
     `keywordTuning`, the formula every Nestor SDK shares: change it in all of them or none. The only
     engine bundled is `keywordWakeWord` (Node, sherpa-onnx
     WebAssembly, Apache-2.0, about 16 MB): npm has no sherpa-onnx build for browsers, and no permissive

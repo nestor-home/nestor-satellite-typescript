@@ -64,8 +64,9 @@ talk.onpointerdown = () => satellite.cancel() || satellite.wake(); // tap to tal
 
 The microphone goes to Nestor only while the device is awake; asleep, it sends silence. Something
 wakes it: a person through its program (`wake()`: a button, a touch), or the household's word, heard on
-the device by the `wakeWord` engine you give it. Woken by its word, the device sends the word whole, then the
-rest: Nestor takes the word off what it hears. It stays awake while the conversation goes on: Nestor
+the device by the `wakeWord` engine you give it, with a `vad`. Woken by its word, the device sends the word whole
+(as long as its longest spelling takes to say), then the rest, catching up with real time over the silence the
+`vad` tells: Nestor takes the word off what it hears. It stays awake while the conversation goes on: Nestor
 puts it back to sleep when the person or the assistant closes it, or when nothing was said to the
 assistant for a while, and may keep listening right after a question it asked aloud. A device with no trigger never sends its
 microphone otherwise. Woken while Nestor cannot be reached, a device with a speaker says so in the
@@ -103,16 +104,23 @@ Its default model (English, 17.6 MB) is downloaded once into `~/.cache/nestor-sa
 SHA-256 checked; `folder` takes another sherpa-onnx keyword spotting model. A variant the model
 cannot spell is left out, with a warning.
 
+A wake word needs a voice activity detector: `sileroVad()` runs Silero VAD (MIT) in the same package, its
+model (0.6 MB) downloaded once and checked the same way. It also declares `audio.speech_activity`.
+
 ```ts
-import { keywordWakeWord } from "@nestor-home/satellite/keywords";
+import { keywordWakeWord, sileroVad } from "@nestor-home/satellite/keywords";
 import { nodeVoice } from "@nestor-home/satellite/node";
 
-const satellite = new Satellite({ ...options, voice: nodeVoice({ source, sink }), wakeWord: keywordWakeWord() });
+const satellite = new Satellite({
+  ...options,
+  voice: nodeVoice({ source, sink }),
+  wakeWord: keywordWakeWord(),
+  vad: await sileroVad(),
+});
 ```
 
-sherpa-onnx has no build for browsers on npm: in a browser, plug your own `WakeWord` or wake the device
-with `wake()`. No voice activity detector is bundled either: plug your own `VoiceActivity`, which also
-declares `audio.speech_activity`.
+sherpa-onnx has no build for browsers on npm: in a browser, plug your own `WakeWord` and `VoiceActivity`, or wake
+the device with `wake()`.
 
 In Node, the machine's microphone and speaker, with nothing to write (`--text` to write in the
 terminal too, `--no-voice` for the terminal alone). With `sherpa-onnx` installed next to it, the

@@ -15,7 +15,10 @@
  * sherpa-onnx's releases, its SHA-256 checked, and kept in the cache folder. A dedicated model trained for the
  * word is not loaded here: the satellite reports it and listens by keywords.
  *
- * sherpa-onnx has no build on npm for browsers: a browser satellite plugs its own `WakeWord`, or has none.
+ * The word needs a voice activity too: `sileroVad()`, by the same package (`./vad.ts`).
+ *
+ * sherpa-onnx has no build on npm for browsers: a browser satellite plugs its own `WakeWord` and `VoiceActivity`, or
+ * has none.
  */
 
 import { execFile } from "node:child_process";
@@ -27,7 +30,9 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { Messages } from "../i18n.js";
 import { describe, type Logger, quietLogger } from "../log.js";
-import type { Detection, WakeWord, WakeWordRequest } from "../wake.js";
+import { type Detection, KEYWORDS_DELAY_MS, type WakeWord, type WakeWordRequest, wakeSpanMs } from "../wake.js";
+
+export { DEFAULT_VAD_MODEL, type SherpaVad, type SileroDetector, type SileroVadOptions, sileroVad } from "./vad.js";
 
 /** The model used when none is given: English, from sherpa-onnx's releases. */
 export const DEFAULT_KEYWORDS_MODEL = {
@@ -111,11 +116,8 @@ export async function loadSherpa(): Promise<SherpaOnnx> {
  * score sent with the wake, a lower bound.
  */
 export class KeywordWakeWord implements WakeWord {
-  /**
-   * sherpa-onnx spots a word about 0.3 s after its end (0.32 s for "hey jarvis", in the Rust SDK's measure), 1.24 s
-   * after its start: a longer word or phrase of the household still fits.
-   */
-  readonly spanMs = 1500;
+  /** sherpa-onnx spots a word about 0.4 s after its end ("Hey Jarvis": 0.42 s): `wakeSpanMs` with `KEYWORDS_DELAY_MS`. */
+  spanMs = 0;
   private readonly logger: Logger;
   private readonly messages: Messages;
   private sherpa: Promise<SherpaOnnx> | null = null;
@@ -175,6 +177,7 @@ export class KeywordWakeWord implements WakeWord {
     // The score of a wake is the keyword's threshold as sherpa-onnx was given it (three decimals); the label, which
     // takes no space, is never read back: a wake reports the household's word as given.
     this.spotter = { word, score: Number(threshold.toFixed(3)), kws, stream: kws.createStream() };
+    this.spanMs = wakeSpanMs(request, KEYWORDS_DELAY_MS);
     return "keywords";
   }
 
@@ -216,7 +219,7 @@ export class KeywordWakeWord implements WakeWord {
       this.options.cache ?? join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "nestor-satellite");
     const folder = join(cache, name);
     if (existsSync(join(folder, "tokens.txt"))) return folder;
-    this.logger.info(this.messages.format("wake-word-model-downloading", { name, megabytes: Math.round(size / 1e6) }));
+    this.logger.info(this.messages.format("model-downloading", { name, megabytes: Math.round(size / 1e6) }));
     const response = await (this.options.fetch ?? fetch)(url);
     if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
     const archive = Buffer.from(await response.arrayBuffer());

@@ -25,11 +25,12 @@ import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import type { Voice } from "../audio.js";
 import { Messages } from "../i18n.js";
-import { type KeywordWakeWord, keywordWakeWord, loadSherpa } from "../keywords/index.js";
+import { type KeywordWakeWord, keywordWakeWord, loadSherpa, sileroVad } from "../keywords/index.js";
 import { describe, type Logger } from "../log.js";
 import { Manifest, MEANINGS, type Meaning, ProtocolError } from "../protocol.js";
 import { CapabilityNotAllowed, Satellite } from "../satellite.js";
 import { SDK_VERSION } from "../version.js";
+import type { VoiceActivity } from "../wake.js";
 import { DEFAULT_WAKE_SENSITIVITY, MAX_WAKE_VARIANTS, MAX_WAKE_WORD } from "../wire.js";
 import { type AudioSink, type AudioSource, CommandSink, CommandSource, DiscardSink, SilenceSource } from "./audio.js";
 import { type Environment, languagesFromEnv, PAIRING_CODE_ENV, PAIRING_URI_ENV, readProvisioning } from "./env.js";
@@ -220,21 +221,30 @@ function wakeOptions(word: string | undefined, variants: string | undefined, sen
   return { word: trimmed, variants: others, sensitivity: level };
 }
 
+/** The wake word engine and the voice activity it needs, both by sherpa-onnx. */
+export interface Listening {
+  readonly word: KeywordWakeWord;
+  readonly vad: VoiceActivity;
+}
+
 /**
- * The wake word engine, when `sherpa-onnx` is installed and the voice has a microphone; a `UsageError` when
- * `--wake-word` or `--keywords-model` asks for one without it.
+ * The wake word engine and its voice activity, when `sherpa-onnx` is installed and the voice has a microphone; a
+ * `UsageError` when `--wake-word` or `--keywords-model` asks for one without it.
  */
-export async function wakeWordEngine(args: Arguments, logger: Logger): Promise<KeywordWakeWord | undefined> {
+export async function wakeWordEngine(args: Arguments, logger: Logger): Promise<Listening | undefined> {
   if (!args.voice || args.input === "none") return undefined;
   const asked = args.wake !== undefined || args.keywordsModel !== undefined;
   try {
     const sherpa = await loadSherpa();
-    return keywordWakeWord({
+    const messages = new Messages(args.locale);
+    const vad = await sileroVad({ sherpa: async () => sherpa as never, logger, messages });
+    const word = keywordWakeWord({
       sherpa: async () => sherpa,
       logger,
-      messages: new Messages(args.locale),
+      messages,
       ...(args.keywordsModel === undefined ? {} : { folder: args.keywordsModel }),
     });
+    return { word, vad };
   } catch (error) {
     if (asked) throw new UsageError(describe(error));
     return undefined;
@@ -246,7 +256,7 @@ export function build(
   args: Arguments,
   logger: Logger,
   show: (text: string) => void = console.log,
-  wakeWord?: KeywordWakeWord,
+  listening?: Listening,
 ): Satellite {
   const manifest = new Manifest({ id: args.id, model: args.model, room: args.room, brand: args.brand });
   let waking = "asleep";
@@ -255,8 +265,8 @@ export function build(
     manifest,
     tokens: new FileTokenStore(args.tokenFile),
     ...(args.voice ? { voice: voice(args, logger) } : {}),
-    ...(wakeWord === undefined ? {} : { wakeWord }),
-    ...(wakeWord === undefined || args.wake === undefined ? {} : { listenFor: args.wake }),
+    ...(listening === undefined ? {} : { wakeWord: listening.word, vad: listening.vad }),
+    ...(listening === undefined || args.wake === undefined ? {} : { listenFor: args.wake }),
     ...(args.text ? { text: { input: true, display: (text: string) => show(text) } } : {}),
     cues: args.cues,
     // The device code is said on the speaker with the bundled voice (unless --output none or
@@ -328,10 +338,10 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   const logger = consoleLogger(args.verbose);
   let satellite: Satellite;
-  let wakeWord: KeywordWakeWord | undefined;
+  let listening: Listening | undefined;
   try {
-    wakeWord = await wakeWordEngine(args, logger);
-    satellite = build(args, logger, console.log, wakeWord);
+    listening = await wakeWordEngine(args, logger);
+    satellite = build(args, logger, console.log, listening);
   } catch (error) {
     console.error(describe(error));
     return 2;
@@ -341,7 +351,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   if (args.text || args.enterToTalk) terminal(satellite, logger, stopping.signal, args.text, args.enterToTalk);
-  if (args.voice && args.input !== "none" && !args.enterToTalk && wakeWord === undefined) {
+  if (args.voice && args.input !== "none" && !args.enterToTalk && listening === undefined) {
     logger.warn(satellite.messages.format("no-trigger"));
   }
   try {
@@ -354,6 +364,6 @@ export async function main(argv: readonly string[]): Promise<number> {
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
     stopping.abort();
-    wakeWord?.close();
+    listening?.word.close();
   }
 }

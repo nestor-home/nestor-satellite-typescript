@@ -226,7 +226,7 @@ export interface SatelliteOptions {
   /**
    * Tells speech from silence on the device, in the voice's microphone: declares
    * `audio.speech_activity` (asleep, it says when people speak, sending no sound), and lets the
-   * stream catch up after the word.
+   * stream catch up after the word: required with a `wakeWord`.
    */
   readonly vad?: VoiceActivity;
   /**
@@ -317,6 +317,11 @@ export function providedCapabilities(manifest: Manifest, given: Provided = {}): 
     if (listener !== undefined && voice?.capture !== true) {
       throw new ProtocolError(`${name} listens to the microphone: give a voice with one`);
     }
+  }
+  if (given.wakeWord !== undefined && given.vad === undefined) {
+    throw new ProtocolError(
+      "a wake word needs a vad: the word is sent whole, and the speech after it catches up with real time by skipping silence",
+    );
   }
   const has: Record<(typeof PROVIDED)[number][0], boolean> = {
     [TEXT_INPUT]: text.input === true,

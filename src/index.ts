@@ -127,11 +127,14 @@ export { SDK_NAME, SDK_VERSION } from "./version.js";
 export { VOLUME_STEP, VOLUME_TOOL } from "./volume.js";
 export {
   type Detection,
+  KEYWORDS_DELAY_MS,
+  TRAINED_DELAY_MS,
   type VoiceActivity,
   type WakeEngines,
   type WakeModelFile,
   type WakeWord,
   type WakeWordRequest,
+  wakeSpanMs,
   wakeWords,
 } from "./wake.js";
 export type { IceServer } from "./wire.js";

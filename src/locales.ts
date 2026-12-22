@@ -59,7 +59,7 @@ detector-failed = { $detector ->
 voice-failed = The bundled voice could not speak ({ $error }).
 wake-word-listening = Listening for "{ $word }".
 wake-word-variant-dropped = "{ $variant }" is not listened for: the keyword model cannot spell it ({ $error }).
-wake-word-model-downloading = Downloading the wake word model { $name } ({ $megabytes } MB), once.
+model-downloading = Downloading the model { $name } ({ $megabytes } MB), once.
 wake-word-failed = { $engine ->
     [keywords] Listening for "{ $word }" by keywords, not with its own model ({ $error }).
    *[none] Not listening for "{ $word }" ({ $error }).
@@ -126,7 +126,7 @@ detector-failed = { $detector ->
 voice-failed = La voix fournie n'a pas pu parler ({ $error }).
 wake-word-listening = À l'écoute de « { $word } ».
 wake-word-variant-dropped = « { $variant } » n'est pas écouté : le modèle de mots-clés ne sait pas l'épeler ({ $error }).
-wake-word-model-downloading = Téléchargement du modèle de mot de réveil { $name } ({ $megabytes } Mo), une seule fois.
+model-downloading = Téléchargement du modèle { $name } ({ $megabytes } Mo), une seule fois.
 wake-word-failed = { $engine ->
     [keywords] « { $word } » est écouté par mots-clés, pas avec son propre modèle ({ $error }).
    *[none] « { $word } » n'est pas écouté ({ $error }).
@@ -184,7 +184,7 @@ export type MessageId =
   | "voice-failed"
   | "wake-word-listening"
   | "wake-word-variant-dropped"
-  | "wake-word-model-downloading"
+  | "model-downloading"
   | "wake-word-failed"
   | "tool-failed"
   | "volume-not-kept"
