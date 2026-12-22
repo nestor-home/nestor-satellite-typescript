@@ -53,7 +53,7 @@ const satellite = new Satellite({
   ...options,
   voice: browserVoice(),
   body: {
-    // what occupies the device: voice (awake), call, live, snapshot, tool; empty when it rests
+    // what occupies the device: voice (awake), conversation, call, live, snapshot, tool; empty when it rests
     engaged: (uses) => (talk.dataset.awake = String(uses.has("voice"))),
     acknowledge: (meaning) => flash(meaning), // heard, done or failed; the SDK also plays a short sound for it
   },
@@ -64,7 +64,9 @@ talk.onpointerdown = () => satellite.cancel() || satellite.wake(); // tap to tal
 
 The microphone goes to Nestor only while the device is awake; asleep, it sends silence. Something
 wakes it: a person through its program (`wake()`: a button, a touch), or the household's word, heard on
-the device by the `wakeWord` engine you give it. It stays awake while the conversation goes on: Nestor
+the device by the `wakeWord` engine you give it, with a `vad`. Woken by its word, the device sends the word whole
+(as long as its longest spelling takes to say), then the rest, catching up with real time over the silence the
+`vad` tells: Nestor takes the word off what it hears. It stays awake while the conversation goes on: Nestor
 puts it back to sleep when the person or the assistant closes it, or when nothing was said to the
 assistant for a while, and may keep listening right after a question it asked aloud. A device with no trigger never sends its
 microphone otherwise. Woken while Nestor cannot be reached, a device with a speaker says so in the
@@ -102,16 +104,23 @@ Its default model (English, 17.6 MB) is downloaded once into `~/.cache/nestor-sa
 SHA-256 checked; `folder` takes another sherpa-onnx keyword spotting model. A variant the model
 cannot spell is left out, with a warning.
 
+A wake word needs a voice activity detector: `sileroVad()` runs Silero VAD (MIT) in the same package, its
+model (0.6 MB) downloaded once and checked the same way. It also declares `audio.speech_activity`.
+
 ```ts
-import { keywordWakeWord } from "@nestor-home/satellite/keywords";
+import { keywordWakeWord, sileroVad } from "@nestor-home/satellite/keywords";
 import { nodeVoice } from "@nestor-home/satellite/node";
 
-const satellite = new Satellite({ ...options, voice: nodeVoice({ source, sink }), wakeWord: keywordWakeWord() });
+const satellite = new Satellite({
+  ...options,
+  voice: nodeVoice({ source, sink }),
+  wakeWord: keywordWakeWord(),
+  vad: await sileroVad(),
+});
 ```
 
-sherpa-onnx has no build for browsers on npm: in a browser, plug your own `WakeWord` or wake the device
-with `wake()`. No voice activity detector is bundled either: plug your own `VoiceActivity`, which also
-declares `audio.speech_activity`.
+sherpa-onnx has no build for browsers on npm: in a browser, plug your own `WakeWord` and `VoiceActivity`, or wake
+the device with `wake()`.
 
 In Node, the machine's microphone and speaker, with nothing to write (`--text` to write in the
 terminal too, `--no-voice` for the terminal alone). With `sherpa-onnx` installed next to it, the
@@ -188,10 +197,11 @@ volumeUp.onclick = () => satellite.setVolume((satellite.volume ?? 100) + 15); //
 ```
 
 `body.engaged` hears the whole set of what occupies the device each time it changes: awake for the
-assistant (`voice`), a `call`, a `live` view, a `snapshot` being taken, a `tool` call running. A robot
-raises its head while the set is not empty. A device with a speaker or `expression.emotion` declares
-`device.acknowledge` by itself, and `body.acknowledge` hears what the assistant makes of a turn, to show
-briefly and without a word: `heard`, it heard and is at work (it may come again when the answer is slow);
+assistant (`voice`), with `conversation` once the core says the exchange goes on, a `call`, a `live`
+view, a `snapshot` being taken, a `tool` call running. A robot gives a light, quick sign for `voice`
+alone and raises its head for the rest. A device with a speaker or `expression.emotion` declares
+`device.acknowledge` by itself, and `body.acknowledge` hears what the assistant makes of a turn, without a
+word: `heard`, it heard and is at work (it may come again when the answer is slow);
 `done`, a quick action asked aloud was done and nothing will be said (a light turned on); `failed`, it could
 not answer and no words will come. A device with a speaker also plays a short sound for each: a soft cue,
 a chime, a low tone. It never plays over the recorded voice's words nor into a call, and it is mixed with

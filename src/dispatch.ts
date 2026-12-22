@@ -41,6 +41,8 @@ export interface Handlers {
   readonly wakeWord?: (setting: WakeSetting) => void;
   /** `intent.tool.call`: one of the device's tools to run. */
   readonly tool?: (intent: ToolCallIntent) => void;
+  /** `intent.attention`: the exchange goes on. */
+  readonly attention?: () => void;
   /** `intent.acknowledge`, besides the body's: the bundled voice's sound for its meaning. */
   readonly acknowledge?: (meaning: Meaning) => void;
 }
@@ -109,6 +111,9 @@ export class Dispatcher {
         break;
       case "intent.tool.call":
         this.call(() => this.handlers.tool?.(message));
+        break;
+      case "intent.attention":
+        this.call(() => this.handlers.attention?.());
         break;
       case "intent.acknowledge":
         this.call(() => this.body.acknowledge?.(message.meaning));

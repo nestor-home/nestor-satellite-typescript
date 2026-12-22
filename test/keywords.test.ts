@@ -9,7 +9,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { Messages } from "../src/i18n.js";
-import { DEFAULT_KEYWORDS_MODEL, keywordTuning, keywordWakeWord } from "../src/keywords/index.js";
+import { DEFAULT_KEYWORDS_MODEL, keywordTuning, keywordWakeWord, sileroVad } from "../src/keywords/index.js";
 import type { Detection } from "../src/wake.js";
 
 const CACHE = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "nestor-satellite");
@@ -61,7 +61,7 @@ it("maps the sensitivity to sherpa-onnx's boost and threshold by the formula eve
   expect(() => keywordTuning(1.1)).toThrow(RangeError);
 });
 
-it("hands sherpa-onnx one line per spelling, each with its boost, threshold and the household's word", async () => {
+it("hands sherpa-onnx one line per spelling, each with its boost, threshold and the household's word; sends the longest whole", async () => {
   const folder = await mkdtemp(join(tmpdir(), "nestor-kws-"));
   const pieces = ["▁RI", "CH", "IE", "▁RI", "T", "I", "▁NE", "S", "TOR", "▁"];
   await writeFile(join(folder, "tokens.txt"), pieces.map((piece, id) => `${piece} ${id}`).join("\n"));
@@ -94,6 +94,7 @@ it("hands sherpa-onnx one line per spelling, each with its boost, threshold and 
     "▁RI T CH IE :0.800 #0.330 @Richie",
     "▁RI ▁NE S TOR :0.800 #0.330 @Richie",
   ]);
+  expect(word.spanMs).toBe(500 + 130 * 8); // "Ri-Nestor": eight letters
   expect(warnings).toEqual([expect.stringMatching(/^« Ri4 » n'est pas écouté : le modèle de mots-clés ne sait pas/)]);
 });
 
@@ -110,4 +111,17 @@ it("never keeps a model whose SHA-256 is not the one pinned, and tries again wit
   await expect(word.listen(request)).rejects.toThrow(/SHA-256/);
   expect(fetches).toBe(2);
   expect(existsSync(cache) ? await readdir(cache) : []).toEqual([]);
+});
+
+it("tells speech from silence with Silero, at the microphone's rate", async () => {
+  const vad = await sileroVad();
+  const { frames: recorded } = await frames("0.wav");
+  // At 48 kHz, as a microphone gives it: each sample three times.
+  const at48 = [...recorded, ...Array.from({ length: 40 }, () => new Int16Array(320))].map((frame) =>
+    Int16Array.from({ length: frame.length * 3 }, (_, i) => frame[Math.floor(i / 3)] as number),
+  );
+  const speech = at48.map((frame) => vad.speech(frame, 48_000));
+  expect(speech.slice(0, 10)).toEqual(Array(10).fill(false)); // the recording opens on silence
+  expect(speech.filter(Boolean).length).toBeGreaterThan(recorded.length / 2);
+  expect(speech.at(-1)).toBe(false); // 0.8 s of silence after
 });

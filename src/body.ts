@@ -28,16 +28,16 @@ export interface Body {
   /** The link to the core came up (welcomed) or went down. */
   connected?(up: boolean): void;
   /**
-   * What occupies the device changed: the whole set now (`voice` awake for the assistant, a `call`, a `live` view,
-   * a `snapshot` being taken, a `tool` call running). Show that it is busy while the set is not empty (a robot
-   * raises its head), and rest when it empties.
+   * What occupies the device changed: the whole set now (`voice` awake for the assistant, with `conversation` once
+   * the exchange goes on, a `call`, a `live` view, a `snapshot` being taken, a `tool` call running). Show that it is
+   * busy while the set is not empty (a light, quick sign for `voice` alone; full attention for the rest), and rest
+   * when it empties.
    */
   engaged?(uses: ReadonlySet<Use>): void;
   /**
-   * What the assistant makes of the turn, to show briefly and without a word: `heard`, it heard and is at work (a
-   * thinking look; it may come again when the answer is slow); `done`, a quick action asked aloud was done and
-   * nothing will be said (a nod, a light); `failed`, it could not answer and no words will come (a shake of the
-   * head). A device with a speaker also plays the bundled voice's sound for it.
+   * What the assistant makes of the turn, without a word: `heard`, it heard and is at work (it may come again when
+   * the answer is slow); `done`, a quick action asked aloud was done and nothing will be said; `failed`, it could not
+   * answer and no words will come. A device with a speaker also plays the bundled voice's sound for it.
    */
   acknowledge?(meaning: Meaning): void;
 }

@@ -6,15 +6,19 @@
 
 /**
  * - `voice`: awake, its microphone goes to the assistant;
+ * - `conversation`: awake, and the exchange goes on (`intent.attention`): full attention to the person;
  * - `call`: a person calls through it;
  * - `live`: a person watches through its camera;
  * - `snapshot`: a still picture is being taken;
  * - `tool`: the assistant's call to one of its tools runs.
  */
-export const USES = ["voice", "call", "live", "snapshot", "tool"] as const;
+export const USES = ["voice", "conversation", "call", "live", "snapshot", "tool"] as const;
 export type Use = (typeof USES)[number];
 
-/** Counts each use (several calls, sessions or pictures at once) and says the set when it changes. */
+/**
+ * Counts each use (several calls, sessions or pictures at once) and says the set when it changes. `conversation` is
+ * held only while `voice` is, and ends with it.
+ */
 export class Engagement {
   private readonly counts = new Map<Use, number>();
   private idlers: (() => void)[] = [];
@@ -37,6 +41,7 @@ export class Engagement {
   begin(...uses: Use[]): void {
     let changed = false;
     for (const use of uses) {
+      if (use === "conversation" && !this.counts.has("voice")) continue;
       const count = this.counts.get(use) ?? 0;
       this.counts.set(use, count + 1);
       changed ||= count === 0;
@@ -52,6 +57,7 @@ export class Engagement {
       if (count > 1) this.counts.set(use, count - 1);
       else if (count === 1) {
         this.counts.delete(use);
+        if (use === "voice") this.counts.delete("conversation");
         changed = true;
       }
     }

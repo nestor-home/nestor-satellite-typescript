@@ -40,7 +40,7 @@
  * listens in `observation.wake_word` (`none` without an engine). The `word` option is listened for until then.
  *
  * `tools` declare `device.tools`: the assistant can call them in the conversations held through the device, and the
- * satellite answers each call (`./tools.ts`). Whatever occupies the device (awake, a call, a live view, a still
+ * satellite answers each call (`./tools.ts`). Whatever occupies the device (awake, a conversation, a call, a live view, a still
  * picture, a tool call) is told to the body as one set (`Body.engaged`); `intent.acknowledge` goes to the body with
  * its meaning and, with a speaker, plays the bundled voice's sound for each meaning in `cues` (by default all: a soft
  * cue when heard, a chime when done, a low tone when it failed). A device with a speaker also offers the SDK's own `volume` tool
@@ -226,7 +226,7 @@ export interface SatelliteOptions {
   /**
    * Tells speech from silence on the device, in the voice's microphone: declares
    * `audio.speech_activity` (asleep, it says when people speak, sending no sound), and lets the
-   * stream catch up after the word.
+   * stream catch up after the word: required with a `wakeWord`.
    */
   readonly vad?: VoiceActivity;
   /**
@@ -317,6 +317,11 @@ export function providedCapabilities(manifest: Manifest, given: Provided = {}): 
     if (listener !== undefined && voice?.capture !== true) {
       throw new ProtocolError(`${name} listens to the microphone: give a voice with one`);
     }
+  }
+  if (given.wakeWord !== undefined && given.vad === undefined) {
+    throw new ProtocolError(
+      "a wake word needs a vad: the word is sent whole, and the speech after it catches up with real time by skipping silence",
+    );
   }
   const has: Record<(typeof PROVIDED)[number][0], boolean> = {
     [TEXT_INPUT]: text.input === true,
@@ -755,6 +760,7 @@ export class Satellite {
         const allowed = this.allows(TOOLS);
         void Promise.resolve().then(() => this.tools.call(intent, send, link.signal, allowed)); // after the ack
       },
+      attention: () => this.engagement.begin("conversation"),
       acknowledge: (meaning) => {
         if (!(this.options.cues ?? MEANINGS).includes(meaning)) return;
         // Never into a call, and the recorded voice never plays it over its words: the sound cuts no words.

@@ -7,7 +7,7 @@
  * (`observation.wake`, `observation.wake.cancelled`, `observation.wake_word` and `observation.tool.result`
  * included), typed text, `update.status` and `media.snapshot`; the core sends `welcome` and `intent.*`
  * (`intent.media.*`, `intent.listen`, `intent.sleep`, `intent.wake_word`, `intent.tool.call`,
- * `intent.acknowledge` and `intent.ice` included). Reading is strict about the messages this SDK knows (a malformed one is a
+ * `intent.acknowledge`, `intent.attention` and `intent.ice` included). Reading is strict about the messages this SDK knows (a malformed one is a
  * `ProtocolError`) and lenient about the ones it does not: an unknown type from a newer core is
  * returned as `null`, so it never breaks an older driver.
  *
@@ -434,13 +434,18 @@ export interface ToolCallIntent {
 }
 
 /**
- * Show what `meaning` says of the turn, briefly and never with speech (a sound, a nod, a light). Sent only to a device
- * allowed `device.acknowledge`.
+ * Say what `meaning` says of the turn, briefly and never with speech (a sound). Sent only to a device allowed
+ * `device.acknowledge`.
  */
 export interface AcknowledgeIntent {
   readonly type: "intent.acknowledge";
   readonly meaning: Meaning;
 }
+/** The exchange goes on: give the person full attention until sleep. Asleep, nothing changes. */
+export interface AttentionIntent {
+  readonly type: "intent.attention";
+}
+
 export type Intent =
   | BehaviorIntent
   | ExpressionIntent
@@ -453,6 +458,7 @@ export type Intent =
   | WakeWordIntent
   | ToolCallIntent
   | AcknowledgeIntent
+  | AttentionIntent
   | IceIntent;
 export type CoreMessage = Welcome | Intent;
 
@@ -564,6 +570,7 @@ function read(type: string, payload: Record<string, unknown>): CoreMessage | nul
     case "intent.acknowledge":
       exactKeys(payload, ["meaning"], ["meaning"], type);
       return { type, meaning: member(MEANINGS, payload.meaning, `${type}.meaning`) };
+    case "intent.attention":
     case "intent.beat":
     case "intent.identify":
     case "intent.listen":

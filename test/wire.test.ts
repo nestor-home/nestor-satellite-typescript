@@ -178,6 +178,7 @@ describe("reading the core", () => {
     ["an acknowledgement without its meaning", of("intent.acknowledge", {})],
     ["an unknown meaning", of("intent.acknowledge", { meaning: "maybe" })],
     ["an extra acknowledgement field", of("intent.acknowledge", { meaning: "done", loud: true })],
+    ["an attention with a payload", of("intent.attention", { attention: "conversation" })],
     ["empty text", of("intent.text", { text: "" })],
     ["text too long", of("intent.text", { text: "a".repeat(16_001) })],
     ["a final that is not a boolean", of("intent.text", { text: "ok", final: "yes" })],

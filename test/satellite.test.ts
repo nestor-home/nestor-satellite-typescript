@@ -33,6 +33,7 @@ import {
   UPDATE,
   type Updater,
   VOLUME_TOOL,
+  type VoiceActivity,
   type WakeWord,
   type WakeWordRequest,
   wakeWords,
@@ -44,6 +45,8 @@ import { bundledSound, RecordingSpeaker } from "./support/voice.js";
 
 const DEVICE = { id: "capteur-entree", model: "esp32", room: "entree" };
 const silent: Logger = { debug: () => {}, info: () => {}, warn: () => {} };
+/** Hears speech in every frame: a wake word needs a voice activity. */
+const SPEAKING: VoiceActivity = { speech: () => true };
 
 interface Running {
   core: FakeCore<AudioSession>;
@@ -823,6 +826,7 @@ describe("waking", () => {
 
   /** Linked with its microphone allowed, the audio connected, the microphone heard once. */
   async function linked(options: Partial<SatelliteOptions> = {}, allowed = [AUDIO_CAPTURE, AUDIO_PLAYBACK]) {
+    if (options.wakeWord !== undefined) options = { vad: SPEAKING, ...options };
     const voice = (options.voice as FakeVoice | undefined) ?? new FakeVoice();
     const core = await FakeCore.start<AudioSession>({ voice });
     const shown: string[] = [];
@@ -867,24 +871,32 @@ describe("waking", () => {
     expect(link.received.pending.some((m) => m.type === "observation.wake")).toBe(false);
   });
 
-  it("wakes on its word, sending what it heard since the end of the word first (W2, W3)", async () => {
+  it("wakes on its word, sending the word whole first (W2, W3)", async () => {
     let heard = 0;
     const word = {
-      delayMs: 40, // two frames
-      listen: async () => "keywords" as const,
+      spanMs: 0,
+      async listen(request: WakeWordRequest) {
+        this.spanMs = request.word === "Hey Jarvis" ? 80 : 20; // as long as the word it listens for now
+        return "keywords" as const;
+      },
       hear: (pcm: Int16Array) => {
         heard += 1;
         return pcm[0] === 5 ? { word: "Hey Jarvis", score: 0.93 } : null;
       },
     };
-    const { voice, link } = await linked({ wakeWord: word });
-    for (const value of [1, 2, 3, 4]) expect(first(voice.hear(frame(value)))).toBe(0);
-    expect(first(voice.hear(frame(5)))).toBe(0); // the word ends here: it is heard on the device only
+    const { voice, link } = await linked({ wakeWord: word, listenFor: { word: "Hi" } });
+    await until(() => word.spanMs === 20);
+    voice.hear(frame(0));
+    const household = { word: "Hey Jarvis", variants: [], sensitivity: 0.5 };
+    link.send(message("intent.wake_word", household, "w-1"));
+    await until(() => word.spanMs === 80); // four frames
+    for (const value of [1, 2, 3, 4]) expect(first(voice.hear(frame(value)))).toBe(0); // the word: frames 2 to 4
+    expect(first(voice.hear(frame(5)))).toBe(0); // detected after it ends: heard on the device only
     expect(await link.nextOfType("observation.wake")).toMatchObject({
       payload: { by: "word", word: "Hey Jarvis", score: 0.93 },
     });
-    const sent = [6, 7, 8].map((value) => first(voice.hear(frame(value))));
-    expect(sent).toEqual([4, 5, 6]); // what followed the word, then the room as it comes: nothing lost
+    const sent = [6, 7, 8, 9, 10].map((value) => first(voice.hear(frame(value))));
+    expect(sent).toEqual([2, 3, 4, 5, 6]); // the word whole, then the room as it comes: nothing lost
     const before = heard;
     voice.hear(frame(5));
     expect(heard).toBe(before); // awake, the word is not listened for: said again, it changes nothing (W4)
@@ -892,7 +904,7 @@ describe("waking", () => {
 
   it("catches up over the silence it kept, with a voice activity, never over speech (W3)", async () => {
     const word = {
-      delayMs: 300,
+      spanMs: 300,
       listen: async () => "keywords" as const,
       hear: (pcm: Int16Array) => (pcm[0] === 20 ? { word: "Nestor", score: 1 } : null),
     };
@@ -914,6 +926,21 @@ describe("waking", () => {
       expect(first(voice.hear(frame(1200)))).toBe(0);
     }
     expect(shown).toEqual(["voice", "rest", "voice", "rest"]);
+  });
+
+  it("holds the conversation the core asks for while awake, once, until it sleeps with the voice", async () => {
+    const { link, satellite, shown } = await linked();
+    satellite.wake();
+    for (const id of ["t-1", "t-2"]) {
+      link.send(message("intent.attention", {}, id));
+      await acked(link, id); // the second changes nothing
+    }
+    link.send(message("intent.sleep", { reason: "ended" }, "s-1"));
+    await acked(link, "s-1");
+    link.send(message("intent.attention", {}, "t-3"));
+    await acked(link, "t-3"); // asleep: nothing changes
+    satellite.wake();
+    expect(shown).toEqual(["voice", "voice+conversation", "rest", "voice"]);
   });
 
   it("is cut off by a person: back to sleep, the core told (W4)", async () => {
@@ -991,7 +1018,7 @@ describe("waking", () => {
     expect(speaker.samples).toBe(0);
   });
 
-  it("needs a microphone to wake, and to listen for a word or for speech", () => {
+  it("needs a microphone to wake, and to listen for a word or for speech; a word needs a vad", () => {
     const make = (options: Partial<SatelliteOptions>) =>
       new Satellite({ core: "http://c", manifest: Manifest.of(DEVICE), tokens: new MemoryTokenStore(), ...options });
     expect(() => make({}).wake()).toThrow(CapabilityNotAllowed);
@@ -999,6 +1026,7 @@ describe("waking", () => {
     const wakeWord = { listen: async () => "keywords" as const, hear: () => null };
     expect(() => make({ voice: new FakeVoice({ capture: false }), vad })).toThrow(/a vad listens to the microphone/);
     expect(() => make({ wakeWord })).toThrow(/a wake word listens to the microphone/);
+    expect(() => make({ voice: new FakeVoice(), wakeWord })).toThrow(/a wake word needs a vad/); // to catch up after it
     expect(make({ voice: new FakeVoice(), vad }).manifest.has(SPEECH_ACTIVITY)).toBe(true);
     expect(() => make({ voice: new FakeVoice(), manifest: Manifest.of(DEVICE, SPEECH_ACTIVITY) })).toThrow(
       /audio.speech_activity is declared: it needs a vad/,
@@ -1041,6 +1069,7 @@ describe("the household's wake word (W7)", () => {
     wake: Record<string, unknown>,
     served: [string, Uint8Array] = [DIGEST, MODEL_BYTES],
   ) {
+    if (options.wakeWord !== undefined) options = { vad: SPEAKING, ...options };
     const voice = new FakeVoice();
     const core = await FakeCore.start<AudioSession>({ voice });
     core.wakeModels.set(...served);

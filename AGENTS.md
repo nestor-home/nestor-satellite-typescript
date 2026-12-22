@@ -26,7 +26,7 @@ src/              the core: runs anywhere, imports no platform API and no WebRTC
 ├── wire.ts       the JSON envelope and the pairing bodies: what the satellite sends, strict parsing of the core's
 ├── dispatch.ts   intents to the Body, the text display and the other handlers, acks, welcome
 ├── body.ts       Body: what a driver implements to carry out intents, engaged (Use) and acknowledge
-├── engaged.ts    Engagement: what occupies the device (voice, call, live, snapshot, tool), told as one set
+├── engaged.ts    Engagement: what occupies the device (voice, conversation, call, live, snapshot, tool), told as one set
 ├── tools.ts      Tool and DeviceTools: the device's own tools, each call checked, timed out and answered
 ├── volume.ts     Volume: the SDK's own `volume` tool on a device with a speaker, its level kept in the TokenStore
 ├── metaschema.ts The JSON Schema 2020-12 meta-schema (BSD-3-Clause), that every tool's schema is checked against
@@ -54,7 +54,8 @@ src/              the core: runs anywhere, imports no platform API and no WebRTC
 ├── node/         @nestor-home/satellite/node: nodeVoice (@roamhq/wrtc), PCM audio (and sinkSpeaker),
 │                 FileTokenStore, env.ts (NESTOR_PAIRING_URI, NESTOR_PAIRING_CODE, LANG), the CLI
 ├── keywords/     @nestor-home/satellite/keywords: keywordWakeWord, the household's word spotted by sherpa-onnx's
-│                 WebAssembly build for Node (optional peer), its default model downloaded once and checked
+│                 WebAssembly build for Node (optional peer), and sileroVad (vad.ts), each model downloaded once
+│                 and checked
 └── qr/           @nestor-home/satellite/qr: cameraQrScanner, browsers only (zxing-wasm, optional peer)
 schemas/          JSON Schemas copied from the server (do not edit by hand)
 voice/            the bundled voice's clips, copied from nestor-satellite-python (do not edit by hand)
@@ -131,7 +132,9 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     driver cannot bypass the gate. The engine listens for the household's word, its variants and its
     sensitivity as the core last gave them, with its model only when an engine is registered for its
     format (`wakeWords`) and once its SHA-256 matches, and `observation.wake_word` says how, truthfully
-    (`none` without an engine). The sensitivity maps to sherpa-onnx's boost and threshold by
+    (`none` without an engine). A wake word needs a `vad` (refused otherwise): the word goes whole, for
+    `wakeSpanMs` (the engine's delay plus 130 ms a letter of the longest spelling, the same in every SDK), and
+    the backlog catches up only over silence. The sensitivity maps to sherpa-onnx's boost and threshold by
     `keywordTuning`, the formula every Nestor SDK shares: change it in all of them or none. The only
     engine bundled is `keywordWakeWord` (Node, sherpa-onnx
     WebAssembly, Apache-2.0, about 16 MB): npm has no sherpa-onnx build for browsers, and no permissive
@@ -145,8 +148,9 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     call while `device.tools` is not allowed refused with an `error`, the handler stopped after
     `TOOL_TIMEOUT_MS` (9 s, before the core's 10 s; the error is sent then, but `tool` stays engaged until
     the handler really ends) or when the link ends (nothing sent then). `Body.engaged` hears the whole set
-    of uses (`voice`, `call`, `live`, `snapshot`, `tool`) only when it changes; the SDK counts them, a
-    driver never declares them. `device.acknowledge` is declared by the SDK when the device can show an
+    of uses (`voice`, `conversation`, `call`, `live`, `snapshot`, `tool`) only when it changes; the SDK counts them, a
+    driver never declares them. `conversation` begins on `intent.attention` only while `voice` is held, and
+    ends with it. `device.acknowledge` is declared by the SDK when the device can show an
     acknowledgement (a speaker, or `expression.emotion`); `intent.acknowledge` goes to the body with its `meaning`
     and, with `audio.playback` allowed and the meaning in `cues` (all by default), plays its bundled sound (a soft
     cue for `heard`, a chime for `done`, a low tone for `failed`, never words), cutting the sound before it but never

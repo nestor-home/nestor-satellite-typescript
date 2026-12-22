@@ -6,9 +6,10 @@
  * - W1. Asleep, only silence goes out. The microphone still feeds the device's own detection (its `WakeWord`, its
  *   `VoiceActivity`); what it heard lives in a short ring in memory, never sent nor written.
  * - W2. It wakes on its word (`by: word`) or on `wake()` (a button, a touch, its program); with neither, never.
- * - W3. On waking it sends `observation.wake` and its microphone at once, never waiting for the core: first what it
- *   heard since the end of the word (the detection's delay), skipping its silent frames until the stream is back to
- *   real time (down to the voice activity's own delay, `ONSET_MS`).
+ * - W3. On waking it sends `observation.wake` and its microphone at once, never waiting for the core: woken by its word,
+ *   first the word whole (what it heard for the engine's `spanMs`, `wakeSpanMs`: where a word ends cannot be told from when it is
+ *   detected, so the word is sent and the core takes it off the start of what it hears), skipping its silent frames
+ *   until the stream is back to real time (down to the voice activity's own delay, `ONSET_MS`).
  * - W4. Awake until `intent.sleep`, `cancel()` (`observation.wake.cancelled`), or the loss of the link or of the
  *   audio. Its word said again while awake changes nothing.
  * - W5. `intent.listen` wakes it only if it played the core's voice in the last 3 s: it confirms with
@@ -73,14 +74,30 @@ export interface WakeWordRequest {
   readonly model?: WakeModelFile;
 }
 
+/** How long a spotter takes to tell the word once it ends, by kind of engine (measured, with some margin). */
+export const KEYWORDS_DELAY_MS = 500;
+export const TRAINED_DELAY_MS = 350;
+/** A slow speaker's time for a letter: "Hey Jarvis" took 0.82 s for 9 letters, "Richie" 0.51 to 0.63 s for 6. */
+const LETTER_MS = 130;
+
+/**
+ * How far before its detection the word of `request` may begin, the same in every Nestor SDK: the engine's `delayMs`
+ * plus 130 ms a letter of its longest spelling (word or variant; only letters are said). A little long is fine: the
+ * core takes off what was said before the word.
+ */
+export function wakeSpanMs(request: Pick<WakeWordRequest, "word" | "variants">, delayMs: number): number {
+  const letters = Math.max(...[request.word, ...request.variants].map((said) => said.match(/\p{L}/gu)?.length ?? 0));
+  return delayMs + LETTER_MS * letters;
+}
+
 /**
  * Listens for the household's word in the microphone's frames, on the device. In Node, `keywordWakeWord()`
  * (`@nestor-home/satellite/keywords`) spots any word with sherpa-onnx; `wakeWords()` adds engines for dedicated
  * models by format; elsewhere, plug an engine that runs where the satellite runs.
  */
 export interface WakeWord {
-  /** How long after the end of its word it may detect it: that much audio is sent first (W3). 0 by default. */
-  readonly delayMs?: number;
+  /** How far before its detection the word it listens for may begin (`wakeSpanMs`): that much audio is sent first (W3). 0 by default. */
+  readonly spanMs?: number;
   /** The formats of dedicated models it can load; none by default: it listens by keywords only. */
   readonly formats?: readonly string[];
   /** Listen for `request` from now on (W7). Resolves with how it listens; rejects when it cannot, and listens as before. */
@@ -111,14 +128,15 @@ export function wakeWords(engines: WakeEngines): WakeWord {
 }
 
 class WakeWordRegistry implements WakeWord {
-  readonly delayMs: number;
   readonly formats: readonly string[];
   private active: WakeWord | null = null;
 
   constructor(private readonly engines: WakeEngines) {
-    const all = [engines.keywords, ...Object.values(engines.models ?? {})];
-    this.delayMs = Math.max(0, ...all.map((engine) => engine?.delayMs ?? 0));
     this.formats = Object.keys(engines.models ?? {});
+  }
+
+  get spanMs(): number {
+    return this.active?.spanMs ?? 0;
   }
 
   async listen(request: WakeWordRequest): Promise<"keywords" | "model"> {
@@ -227,7 +245,7 @@ export class WakeGate implements Gate {
   private onset = 0;
   /** What goes out instead of the room: never written to, shared by every frame of its length. */
   private silence = new Int16Array(0);
-  /** What was heard since a word may have ended (W1). */
+  /** What was heard since a word may have begun (W1). */
   private readonly ring = new Frames();
   /** Awake, heard and not yet sent. */
   private readonly pending = new Frames();
@@ -270,7 +288,11 @@ export class WakeGate implements Gate {
       }
       return this.pending.shift()?.pcm ?? this.silent(pcm.length);
     }
-    if (this.word !== undefined) this.ring.keep(heard, this.onset); // only a word sends what came before it
+    if (this.word !== undefined) {
+      // only a word sends what came before it, as long as the word it listens for now
+      this.ring.bound(this.samples(this.word.spanMs ?? 0));
+      this.ring.keep(heard, this.onset);
+    }
     if (speech !== null) this.activity(speech, pcm.length);
     const word = this.word;
     const said =
@@ -281,7 +303,7 @@ export class WakeGate implements Gate {
             return found === null ? null : wake("word", found.word, found.score);
           });
     if (said !== null) this.rise(said, [...this.ring.items]);
-    // Woken by this very frame, the backlog starts with what followed the word: still silence now.
+    // Woken by this very frame, the backlog starts with the word: still silence now.
     return this.silent(pcm.length); // W1
   }
 
@@ -425,7 +447,6 @@ export class WakeGate implements Gate {
   private tune(rate: number): void {
     this.rate = rate;
     this.onset = this.samples(ONSET_MS);
-    this.ring.bound(this.samples(this.word?.delayMs ?? 0));
     this.pending.bound(this.samples(BACKLOG_MS));
   }
 

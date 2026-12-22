@@ -4,7 +4,15 @@
  */
 
 import { expect, it } from "vitest";
-import { type Logger, Messages, quietLogger, type WakeWord } from "../src/index.js";
+import {
+  KEYWORDS_DELAY_MS,
+  type Logger,
+  Messages,
+  quietLogger,
+  TRAINED_DELAY_MS,
+  type WakeWord,
+  wakeSpanMs,
+} from "../src/index.js";
 import { LISTEN_AFTER_MS, WakeGate } from "../src/wake.js";
 import type { SatelliteMessage } from "../src/wire.js";
 
@@ -82,4 +90,17 @@ it("listens when asked within 3 s of the core's voice, and not a moment later (W
   listening.handle({ type: "intent.listen" });
   expect(listening.awake).toBe(true);
   expect(sent.map((m) => m.payload)).toEqual([{ by: "listen" }]);
+});
+
+it("sends a word whole for as long as its longest spelling takes a slow speaker, the same in every Nestor SDK", () => {
+  const spans = [
+    { word: "Richie", variants: [] },
+    { word: "Hey Jarvis", variants: [] },
+    { word: "Richie", variants: ["Ritchie", "Hey Richie"] },
+  ].map((request) => [wakeSpanMs(request, KEYWORDS_DELAY_MS), wakeSpanMs(request, TRAINED_DELAY_MS)]);
+  expect(spans).toEqual([
+    [1280, 1130],
+    [1670, 1520],
+    [1670, 1520],
+  ]);
 });
