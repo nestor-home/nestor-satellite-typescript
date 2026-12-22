@@ -14,6 +14,7 @@ it.skipIf(noChromium)("a headless Chromium tab that talks aloud is conformant", 
     "PASS  confirms intent.listen right after the core's voice and sends its microphone audio (A1, W5)",
   );
   expect(output).toContain("PASS  sends only silence again once told to sleep (W4)");
+  expect(output).toContain("PASS  acknowledges intent.attention within 1 s");
   expect(output).toContain("PASS  offers no audio when audio is not allowed (A1)");
   expect(output).toContain("PASS  sends its microphone in a call (M1)");
   expect(output).toContain("PASS  ends the session when told (M2)");
