@@ -42,8 +42,8 @@
  * `tools` declare `device.tools`: the assistant can call them in the conversations held through the device, and the
  * satellite answers each call (`./tools.ts`). Whatever occupies the device (awake, a conversation, a call, a live view, a still
  * picture, a tool call) is told to the body as one set (`Body.engaged`); `intent.acknowledge` goes to the body with
- * its meaning and, with a speaker, plays the bundled voice's sound for each meaning in `cues` (by default all: a soft
- * cue when heard, a chime when done, a low tone when it failed). A device with a speaker also offers the SDK's own `volume` tool
+ * its meaning and, with a speaker, plays the bundled voice's sound for each meaning in `cues` (by default all: a
+ * chime when done, a low tone when it failed). A device with a speaker also offers the SDK's own `volume` tool
  * (`./volume.ts`): the level the assistant or the application (`setVolume`) sets is kept in the `TokenStore`.
  *
  * An `updater` declares `device.update`: once welcomed with it allowed, the satellite says where its
@@ -251,8 +251,8 @@ export interface SatelliteOptions {
    */
   readonly tools?: readonly Tool[];
   /**
-   * The meanings of `intent.acknowledge` a speaker plays a short sound for: all by default. Leave `heard` out for a
-   * device that stays silent while the assistant works. The body hears every meaning all the same.
+   * The meanings of `intent.acknowledge` a speaker plays a short sound for: all by default. The body hears every
+   * meaning all the same.
    */
   readonly cues?: readonly Meaning[];
   /** The language of what the device says to people (`fr`, `en-GB`…); by default the platform's. */

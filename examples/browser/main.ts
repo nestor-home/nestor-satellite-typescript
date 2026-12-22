@@ -115,7 +115,7 @@ async function start({ room, id, enrollment, voice, speak, qr, camera }: Start):
         talk.textContent = awake ? "Listening: tap to stop" : "Asleep: tap to talk";
         log(`engaged: ${[...uses].join(", ") || "nothing"}`);
       },
-      // What the assistant makes of the turn: heard, done or failed (its bundled sound plays too, when the tab talks
+      // What the assistant makes of the turn: done or failed (its bundled sound plays too, when the tab talks
       // aloud; `cues` would choose which make one).
       acknowledge: (meaning) => log(`acknowledge ${meaning}`),
       connected: (up) => {

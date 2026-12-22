@@ -35,9 +35,9 @@ export interface Body {
    */
   engaged?(uses: ReadonlySet<Use>): void;
   /**
-   * What the assistant makes of the turn, without a word: `heard`, it heard and is at work (it may come again when
-   * the answer is slow); `done`, a quick action asked aloud was done and nothing will be said; `failed`, it could not
-   * answer and no words will come. A device with a speaker also plays the bundled voice's sound for it.
+   * What the assistant makes of the turn, without a word: `done`, a quick action asked aloud was done and nothing
+   * will be said; `failed`, it could not answer and no words will come. A device with a speaker also plays the
+   * bundled voice's sound for it.
    */
   acknowledge?(meaning: Meaning): void;
 }
