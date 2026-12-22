@@ -65,7 +65,8 @@ talk.onpointerdown = () => satellite.cancel() || satellite.wake(); // tap to tal
 
 The microphone goes to Nestor only while the device is awake; asleep, it sends silence. Something
 wakes it: a person through its program (`wake()`: a button, a touch), or the household's word, heard on
-the device by the `wakeWord` engine you give it. It stays awake while the conversation goes on: Nestor
+the device by the `wakeWord` engine you give it. Woken by its word, the device sends the word whole, then the
+rest: Nestor takes the word off what it hears. It stays awake while the conversation goes on: Nestor
 puts it back to sleep when the person or the assistant closes it, or when nothing was said to the
 assistant for a while, and may keep listening right after a question it asked aloud. A device with no trigger never sends its
 microphone otherwise. Woken while Nestor cannot be reached, a device with a speaker says so in the

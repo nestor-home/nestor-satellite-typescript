@@ -111,8 +111,11 @@ export async function loadSherpa(): Promise<SherpaOnnx> {
  * score sent with the wake, a lower bound.
  */
 export class KeywordWakeWord implements WakeWord {
-  /** sherpa-onnx spots a word about 0.3 s after its end (0.32 s for "hey jarvis", in the Rust SDK's measure). */
-  readonly delayMs = 400;
+  /**
+   * sherpa-onnx spots a word about 0.3 s after its end (0.32 s for "hey jarvis", in the Rust SDK's measure), 1.24 s
+   * after its start: a longer word or phrase of the household still fits.
+   */
+  readonly spanMs = 1500;
   private readonly logger: Logger;
   private readonly messages: Messages;
   private sherpa: Promise<SherpaOnnx> | null = null;

@@ -867,10 +867,10 @@ describe("waking", () => {
     expect(link.received.pending.some((m) => m.type === "observation.wake")).toBe(false);
   });
 
-  it("wakes on its word, sending what it heard since the end of the word first (W2, W3)", async () => {
+  it("wakes on its word, sending the word whole first (W2, W3)", async () => {
     let heard = 0;
     const word = {
-      delayMs: 40, // two frames
+      spanMs: 80, // four frames
       listen: async () => "keywords" as const,
       hear: (pcm: Int16Array) => {
         heard += 1;
@@ -878,13 +878,13 @@ describe("waking", () => {
       },
     };
     const { voice, link } = await linked({ wakeWord: word });
-    for (const value of [1, 2, 3, 4]) expect(first(voice.hear(frame(value)))).toBe(0);
-    expect(first(voice.hear(frame(5)))).toBe(0); // the word ends here: it is heard on the device only
+    for (const value of [1, 2, 3, 4]) expect(first(voice.hear(frame(value)))).toBe(0); // the word: frames 2 to 4
+    expect(first(voice.hear(frame(5)))).toBe(0); // detected after it ends: heard on the device only
     expect(await link.nextOfType("observation.wake")).toMatchObject({
       payload: { by: "word", word: "Hey Jarvis", score: 0.93 },
     });
-    const sent = [6, 7, 8].map((value) => first(voice.hear(frame(value))));
-    expect(sent).toEqual([4, 5, 6]); // what followed the word, then the room as it comes: nothing lost
+    const sent = [6, 7, 8, 9, 10].map((value) => first(voice.hear(frame(value))));
+    expect(sent).toEqual([2, 3, 4, 5, 6]); // the word whole, then the room as it comes: nothing lost
     const before = heard;
     voice.hear(frame(5));
     expect(heard).toBe(before); // awake, the word is not listened for: said again, it changes nothing (W4)
@@ -892,7 +892,7 @@ describe("waking", () => {
 
   it("catches up over the silence it kept, with a voice activity, never over speech (W3)", async () => {
     const word = {
-      delayMs: 300,
+      spanMs: 300,
       listen: async () => "keywords" as const,
       hear: (pcm: Int16Array) => (pcm[0] === 20 ? { word: "Nestor", score: 1 } : null),
     };
