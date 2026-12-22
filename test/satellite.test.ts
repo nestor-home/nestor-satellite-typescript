@@ -916,23 +916,19 @@ describe("waking", () => {
     expect(shown).toEqual(["voice", "rest", "voice", "rest"]);
   });
 
-  it("tells its body each wake starts at a glance, then the conversation the core asks for, until sleep", async () => {
-    const shown: string[] = [];
-    const { link, satellite } = await linked({
-      body: {
-        engaged: (uses) => shown.push([...uses].join("+") || "rest"),
-        attention: (attention) => shown.push(attention),
-      },
-    });
+  it("holds the conversation the core asks for while awake, once, until it sleeps with the voice", async () => {
+    const { link, satellite, shown } = await linked();
     satellite.wake();
-    link.send(message("intent.attention", { attention: "conversation" }, "t-1"));
-    await acked(link, "t-1");
+    for (const id of ["t-1", "t-2"]) {
+      link.send(message("intent.attention", {}, id));
+      await acked(link, id); // the second changes nothing
+    }
     link.send(message("intent.sleep", { reason: "ended" }, "s-1"));
     await acked(link, "s-1");
-    link.send(message("intent.attention", { attention: "conversation" }, "t-2"));
-    await acked(link, "t-2"); // asleep: it no longer applies
+    link.send(message("intent.attention", {}, "t-3"));
+    await acked(link, "t-3"); // asleep: nothing changes
     satellite.wake();
-    expect(shown).toEqual(["glance", "voice", "conversation", "rest", "glance", "voice"]);
+    expect(shown).toEqual(["voice", "voice+conversation", "rest", "voice"]);
   });
 
   it("is cut off by a person: back to sleep, the core told (W4)", async () => {

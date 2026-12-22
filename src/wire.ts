@@ -16,8 +16,6 @@
  */
 
 import {
-  ATTENTIONS,
-  type Attention,
   BEHAVIORS,
   type Behavior,
   type EnrollmentMethod,
@@ -436,17 +434,16 @@ export interface ToolCallIntent {
 }
 
 /**
- * Show what `meaning` says of the turn, briefly and never with speech (a sound, a nod, a light). Sent only to a device
- * allowed `device.acknowledge`.
+ * Say what `meaning` says of the turn, briefly and never with speech (a sound). Sent only to a device allowed
+ * `device.acknowledge`.
  */
 export interface AcknowledgeIntent {
   readonly type: "intent.acknowledge";
   readonly meaning: Meaning;
 }
-/** How far the awake device turns to the person (`Attention`). */
+/** The exchange goes on: give the person full attention until sleep. Asleep, nothing changes. */
 export interface AttentionIntent {
   readonly type: "intent.attention";
-  readonly attention: Attention;
 }
 
 export type Intent =
@@ -574,8 +571,6 @@ function read(type: string, payload: Record<string, unknown>): CoreMessage | nul
       exactKeys(payload, ["meaning"], ["meaning"], type);
       return { type, meaning: member(MEANINGS, payload.meaning, `${type}.meaning`) };
     case "intent.attention":
-      exactKeys(payload, ["attention"], ["attention"], type);
-      return { type, attention: member(ATTENTIONS, payload.attention, `${type}.attention`) };
     case "intent.beat":
     case "intent.identify":
     case "intent.listen":

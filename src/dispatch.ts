@@ -2,13 +2,13 @@
  * What the satellite does with each message from the core: hand intents to the body (the
  * assistant's words to the text display, an update to the updater, media sessions and pictures to
  * the sessions, listening and sleeping to the microphone's gate, the household's wake word to the satellite,
- * tool calls to the device's tools, an acknowledgement to the body and its sound, attention to the satellite) and acknowledge them, take note
+ * tool calls to the device's tools, an acknowledgement to the body and its sound) and acknowledge them, take note
  * of the welcome and of the ICE servers the core gives last (R1). The link reports itself up to the body once it is welcomed.
  */
 
 import { type Body, callBody } from "./body.js";
 import { describe, type Logger, quietLogger } from "./log.js";
-import type { Attention, Meaning } from "./protocol.js";
+import type { Meaning } from "./protocol.js";
 import {
   type AckMessage,
   ack,
@@ -41,11 +41,8 @@ export interface Handlers {
   readonly wakeWord?: (setting: WakeSetting) => void;
   /** `intent.tool.call`: one of the device's tools to run. */
   readonly tool?: (intent: ToolCallIntent) => void;
-  /**
-   * `intent.attention`: how far the awake device turns to the person. Not the body's directly: only what counts the
-   * wakes knows whether it still applies (`Engagement.attend`).
-   */
-  readonly attention?: (attention: Attention) => void;
+  /** `intent.attention`: the exchange goes on. */
+  readonly attention?: () => void;
   /** `intent.acknowledge`, besides the body's: the bundled voice's sound for its meaning. */
   readonly acknowledge?: (meaning: Meaning) => void;
 }
@@ -116,7 +113,7 @@ export class Dispatcher {
         this.call(() => this.handlers.tool?.(message));
         break;
       case "intent.attention":
-        this.call(() => this.handlers.attention?.(message.attention));
+        this.call(() => this.handlers.attention?.());
         break;
       case "intent.acknowledge":
         this.call(() => this.body.acknowledge?.(message.meaning));
