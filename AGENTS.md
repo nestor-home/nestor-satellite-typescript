@@ -146,7 +146,7 @@ test/             behaviour tests against a fake core (local HTTP and WebSocket,
     `TOOL_TIMEOUT_MS` (9 s, before the core's 10 s; the error is sent then, but `tool` stays engaged until
     the handler really ends) or when the link ends (nothing sent then). `Body.engaged` hears the whole set
     of uses (`voice`, `conversation`, `call`, `live`, `snapshot`, `tool`) only when it changes; the SDK counts them, a
-    driver never declares them. `conversation` begins on `intent.attention` only while `voice` is held, once, and
+    driver never declares them. `conversation` begins on `intent.attention` only while `voice` is held, and
     ends with it. `device.acknowledge` is declared by the SDK when the device can show an
     acknowledgement (a speaker, or `expression.emotion`); `intent.acknowledge` goes to the body with its `meaning`
     and, with `audio.playback` allowed and the meaning in `cues` (all by default), plays its bundled sound (a soft
