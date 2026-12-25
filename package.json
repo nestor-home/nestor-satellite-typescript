@@ -108,7 +108,7 @@
     "zxing-wasm": "3.1.9"
   },
   "dependencies": {
-    "@cfworker/json-schema": "4.1.9",
+    "@cfworker/json-schema": "4.2.0",
     "@fluent/bundle": "0.19.1"
   }
 }
