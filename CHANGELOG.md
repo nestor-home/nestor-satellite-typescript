@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.3](https://github.com/nestor-home/nestor-satellite-typescript/compare/v0.14.2...v0.14.3) (2027-01-01)
+
+
+### Bug Fixes
+
+* **deps:** update dependency @cfworker/json-schema to v4.5.0 ([#135](https://github.com/nestor-home/nestor-satellite-typescript/issues/135)) ([fef1806](https://github.com/nestor-home/nestor-satellite-typescript/commit/fef18065f534c88e2b31cd622753f578c941fbcd))
+
 ## [0.14.2](https://github.com/nestor-home/nestor-satellite-typescript/compare/v0.14.1...v0.14.2) (2026-12-31)
 
 
