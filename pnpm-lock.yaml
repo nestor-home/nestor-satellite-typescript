@@ -186,8 +186,8 @@ importers:
   .:
     dependencies:
       '@cfworker/json-schema':
-        specifier: 4.3.0
-        version: 4.3.0
+        specifier: 4.5.0
+        version: 4.5.0
       '@fluent/bundle':
         specifier: 0.19.1
         version: 0.19.1
@@ -327,8 +327,8 @@ packages:
   '@braidai/lang@1.1.2':
     resolution: {integrity: sha512-qBcknbBufNHlui137Hft8xauQMTZDKdophmLFv05r2eNmdIv/MlPuP4TdUknHG68UdWLgVZwgxVe735HzJNIwA==}
 
-  '@cfworker/json-schema@4.3.0':
-    resolution: {integrity: sha512-gyeZrdL/ws6EwxWq1EOhb07wE2xVRmkBwIb1DgF+gAgXHHMFqJFf2xVy3byqRid3X80t+19elJ0h5TX4ZfFLJg==}
+  '@cfworker/json-schema@4.5.0':
+    resolution: {integrity: sha512-VTqaZ7DGu+01Ii+A9Vrt/n9AiSP/j4OB+/72s9kK579PEcabthcEwvIPtWdiO5ajOopxWde6GjAuonq47Nej+g==}
 
   '@colors/colors@1.5.0':
     resolution: {integrity: sha512-ooWCrlZP11i8GImSjTHYHLkvFDP48nS4+204nGb1RiX/WXYHmJA2III9/e2DWVabCESdW7hBAEzHRqUn9OUVvQ==}
@@ -1304,7 +1304,7 @@ snapshots:
 
   '@braidai/lang@1.1.2': {}
 
-  '@cfworker/json-schema@4.3.0': {}
+  '@cfworker/json-schema@4.5.0': {}
 
   '@colors/colors@1.5.0':
     optional: true
